@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:western_malabar/features/admin/models/admin_product_edit_model.dart';
 import 'package:western_malabar/features/admin/providers/admin_products_provider.dart';
+import 'package:western_malabar/features/admin/screens/admin_purchase_orders_screen.dart';
+import 'package:western_malabar/features/admin/screens/admin_stock_report_screen.dart';
 import 'package:western_malabar/features/admin/screens/barcode_scan_screen.dart';
 import 'package:western_malabar/features/admin/screens/edit_product_screen.dart'
     show EditProductScreen;
@@ -246,6 +248,22 @@ class _AdminProductsScreenState extends ConsumerState<AdminProductsScreen> {
                           fontWeight: FontWeight.w900,
                         ),
                       ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const AdminStockReportScreen(),
+                        ),
+                      ),
+                      icon: const Icon(Icons.inventory_2_rounded),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const AdminPurchaseOrdersScreen(),
+                        ),
+                      ),
+                      icon: const Icon(Icons.receipt_long_rounded),
                     ),
                     IconButton(
                       onPressed: () => ref.invalidate(adminProductsProvider),

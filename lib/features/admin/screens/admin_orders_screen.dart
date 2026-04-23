@@ -20,8 +20,10 @@ final adminOrdersViewModeProvider = StateProvider<AdminOrdersViewMode>((ref) {
 List<AdminOrderModel> filterOrders(
   List<AdminOrderModel> orders,
   AdminOrdersViewMode mode,
+  String searchQuery,
 ) {
   final now = DateTime.now();
+  final hasSearch = searchQuery.trim().isNotEmpty;
 
   bool isToday(DateTime? dt) {
     if (dt == null) return false;
@@ -29,15 +31,17 @@ List<AdminOrderModel> filterOrders(
   }
 
   final filtered = orders.where((order) {
+    if (hasSearch) return true;
+
     switch (mode) {
       case AdminOrdersViewMode.active:
-        return !order.isDelivered;
+        return !order.isDelivered && !order.isCancelled;
 
       case AdminOrdersViewMode.todayDelivered:
         return order.isDelivered && isToday(order.deliveredAt);
 
       case AdminOrdersViewMode.allHistory:
-        return order.isDelivered;
+        return order.isDelivered || order.isCancelled;
     }
   }).toList();
 
@@ -64,17 +68,39 @@ List<AdminOrderModel> filterOrders(
   return filtered;
 }
 
-class AdminOrdersScreen extends ConsumerWidget {
+class AdminOrdersScreen extends ConsumerStatefulWidget {
   const AdminOrdersScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AdminOrdersScreen> createState() => _AdminOrdersScreenState();
+}
+
+class _AdminOrdersScreenState extends ConsumerState<AdminOrdersScreen> {
+  late final TextEditingController _searchController;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController = TextEditingController(
+      text: ref.read(adminOrdersSearchQueryProvider),
+    );
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     debugPrint(
       'CURRENT AUTH USER: ${Supabase.instance.client.auth.currentUser?.id}',
     );
 
     final ordersAsync = ref.watch(adminOrdersProvider);
     final mode = ref.watch(adminOrdersViewModeProvider);
+    final searchQuery = ref.watch(adminOrdersSearchQueryProvider);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -87,25 +113,45 @@ class AdminOrdersScreen extends ConsumerWidget {
             children: [
               _Header(
                 mode: mode,
+                searchController: _searchController,
+                hasActiveSearch: searchQuery.isNotEmpty,
                 onModeChanged: (newMode) {
                   ref.read(adminOrdersViewModeProvider.notifier).state =
                       newMode;
+                },
+                onSearchChanged: (value) {
+                  ref.read(adminOrdersSearchQueryProvider.notifier).state =
+                      value.trim();
+                },
+                onClearSearch: () {
+                  _searchController.clear();
+                  ref.read(adminOrdersSearchQueryProvider.notifier).state = '';
                 },
               ),
               Expanded(
                 child: ordersAsync.when(
                   data: (orders) {
-                    final filteredOrders = filterOrders(orders, mode);
+                    final filteredOrders = filterOrders(
+                      orders,
+                      mode,
+                      searchQuery,
+                    );
 
                     if (filteredOrders.isEmpty) {
                       return Center(
                         child: Text(
                           switch (mode) {
-                            AdminOrdersViewMode.active => 'No active orders',
+                            AdminOrdersViewMode.active => searchQuery.isEmpty
+                                ? 'No active orders'
+                                : 'No orders found for "$searchQuery"',
                             AdminOrdersViewMode.todayDelivered =>
-                              'No orders delivered today',
+                              searchQuery.isEmpty
+                                  ? 'No orders delivered today'
+                                  : 'No orders found for "$searchQuery"',
                             AdminOrdersViewMode.allHistory =>
-                              'No delivery history yet',
+                              searchQuery.isEmpty
+                                  ? 'No delivered or cancelled orders yet'
+                                  : 'No orders found for "$searchQuery"',
                           },
                           style: const TextStyle(
                             fontSize: 16,
@@ -160,11 +206,19 @@ class AdminOrdersScreen extends ConsumerWidget {
 
 class _Header extends StatelessWidget {
   final AdminOrdersViewMode mode;
+  final TextEditingController searchController;
+  final bool hasActiveSearch;
   final void Function(AdminOrdersViewMode) onModeChanged;
+  final ValueChanged<String> onSearchChanged;
+  final VoidCallback onClearSearch;
 
   const _Header({
     required this.mode,
+    required this.searchController,
+    required this.hasActiveSearch,
     required this.onModeChanged,
+    required this.onSearchChanged,
+    required this.onClearSearch,
   });
 
   String get _modeLabel {
@@ -174,7 +228,7 @@ class _Header extends StatelessWidget {
       case AdminOrdersViewMode.todayDelivered:
         return 'Today Delivered';
       case AdminOrdersViewMode.allHistory:
-        return 'All History';
+        return 'History';
     }
   }
 
@@ -182,51 +236,93 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Admin Orders',
-                  style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.black87,
-                  ),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Admin Orders',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.black87,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _modeLabel,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.black54,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  _modeLabel,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.black54,
+              ),
+              PopupMenuButton<AdminOrdersViewMode>(
+                icon: const Icon(Icons.menu_rounded),
+                onSelected: (value) {
+                  onModeChanged(value);
+                },
+                itemBuilder: (context) => const [
+                  PopupMenuItem(
+                    value: AdminOrdersViewMode.active,
+                    child: Text('Active Orders'),
                   ),
-                ),
-              ],
-            ),
-          ),
-          PopupMenuButton<AdminOrdersViewMode>(
-            icon: const Icon(Icons.menu_rounded),
-            onSelected: (value) {
-              onModeChanged(value);
-            },
-            itemBuilder: (context) => const [
-              PopupMenuItem(
-                value: AdminOrdersViewMode.active,
-                child: Text('Active Orders'),
-              ),
-              PopupMenuItem(
-                value: AdminOrdersViewMode.todayDelivered,
-                child: Text('Today Delivered'),
-              ),
-              PopupMenuItem(
-                value: AdminOrdersViewMode.allHistory,
-                child: Text('All History'),
+                  PopupMenuItem(
+                    value: AdminOrdersViewMode.todayDelivered,
+                    child: Text('Today Delivered'),
+                  ),
+                  PopupMenuItem(
+                    value: AdminOrdersViewMode.allHistory,
+                    child: Text('All History'),
+                  ),
+                ],
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: searchController,
+            onChanged: onSearchChanged,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: 'Search by order number',
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: hasActiveSearch
+                  ? IconButton(
+                      onPressed: onClearSearch,
+                      icon: const Icon(Icons.close_rounded),
+                    )
+                  : null,
+              filled: true,
+              fillColor: Colors.white,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 14,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: BorderSide.none,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: const BorderSide(color: Color(0x14000000)),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: const BorderSide(
+                  color: WMTheme.royalPurple,
+                  width: 1.2,
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -388,6 +484,8 @@ class _OrderCard extends StatelessWidget {
 
   static Color statusBg(String status) {
     switch (status) {
+      case 'CANCELLED':
+        return const Color(0xFFFFF4F4);
       case 'DELIVERED':
         return const Color(0xFFE8F5E9);
       case 'OUT FOR DELIVERY':
@@ -405,6 +503,8 @@ class _OrderCard extends StatelessWidget {
 
   static Color statusFg(String status) {
     switch (status) {
+      case 'CANCELLED':
+        return const Color(0xFFC62828);
       case 'DELIVERED':
         return Colors.green;
       case 'OUT FOR DELIVERY':

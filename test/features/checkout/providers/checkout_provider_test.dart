@@ -98,6 +98,9 @@ void main() {
         eligibleSubtotalCents: 1000,
         deliveryFeeCents: 200,
         rewardDiscountCents: 0,
+        promoDiscountCents: 0,
+        promoDeliveryFeeWaivedCents: 0,
+        promoBonusPoints: 0,
         totalCents: 1200,
         pointsToRedeem: 0,
       );

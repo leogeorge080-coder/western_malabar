@@ -14,7 +14,7 @@
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:hardwareAccelerated="true"
-        android:usesCleartextTraffic="true"> <!-- optional, ok to keep -->
+        android:usesCleartextTraffic="false">
 
         <!-- 🔹 Android App Shortcuts metadata (kept) -->
         <meta-data

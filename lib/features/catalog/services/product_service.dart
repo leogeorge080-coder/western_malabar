@@ -1463,6 +1463,7 @@ class ProductService {
         (dealEndsAt == null || !now.isAfter(dealEndsAt));
 
     final effectiveSalePrice = dealActive ? dealPriceCents : variantSalePrice;
+    final stockQty = _extractTotalStockQty(row);
 
     return ProductModel(
       id: productId,
@@ -1479,7 +1480,85 @@ class ProductService {
       sellerBasePriceCents: (row['seller_base_price_cents'] as num?)?.toInt(),
       isWeeklyDeal: isWeeklyDeal,
       dealBadgeText: row['deal_badge_text']?.toString(),
+      stockQty: stockQty,
     );
+  }
+
+  Future<List<ProductModel>> fetchProductModelsByIds(
+    List<String> ids,
+  ) async {
+    final uniqueIds = ids
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+
+    if (uniqueIds.isEmpty) return const <ProductModel>[];
+
+    final data = await _sb
+        .from('products')
+        .select(productSelect)
+        .inFilter('id', uniqueIds)
+        .eq('is_active', true);
+
+    if (data.isEmpty) return const <ProductModel>[];
+
+    final rows = (data as List<dynamic>).cast<Map<String, dynamic>>();
+
+    final brandIds = rows
+        .map((row) => (row['brand_id'] ?? '').toString())
+        .where((e) => e.isNotEmpty)
+        .toSet();
+    final productIds = rows.map((row) => (row['id'] ?? '').toString()).toSet();
+
+    final brandMap = await _fetchBrandNamesByIds(brandIds);
+    final ratingMap = await _fetchRatingStatsByProductIds(productIds);
+
+    return rows.map((row) {
+      final productId = (row['id'] ?? '').toString();
+      final brandId = (row['brand_id'] ?? '').toString();
+      final rating = ratingMap[productId];
+      final basePrice = _extractFirstPrice(row, 'price_cents');
+      final variantSalePrice = _extractFirstPrice(row, 'sale_price_cents');
+      final stockQty = _extractTotalStockQty(row);
+
+      final images = row['images'] as List?;
+      final imageUrl =
+          (images != null && images.isNotEmpty) ? images.first as String? : null;
+
+      final isWeeklyDeal = (row['is_weekly_deal'] as bool?) ?? false;
+      final dealPriceCents = (row['deal_price_cents'] as num?)?.toInt();
+      final dealStartsAt = _parseDate(row['deal_starts_at']);
+      final dealEndsAt = _parseDate(row['deal_ends_at']);
+
+      final now = DateTime.now();
+      final dealActive = isWeeklyDeal &&
+          dealPriceCents != null &&
+          dealPriceCents > 0 &&
+          (dealStartsAt == null || !now.isBefore(dealStartsAt)) &&
+          (dealEndsAt == null || !now.isAfter(dealEndsAt));
+
+      final effectiveSalePrice = dealActive ? dealPriceCents : variantSalePrice;
+
+      return ProductModel(
+        id: productId,
+        name: (row['name'] ?? '').toString(),
+        brandName: brandMap[brandId],
+        image: imageUrl,
+        priceCents: basePrice,
+        salePriceCents: effectiveSalePrice,
+        avgRating: rating?.avgRating,
+        ratingCount: rating?.ratingCount,
+        isFrozen: (row['is_frozen'] as bool?) ?? false,
+        barcode: row['barcode']?.toString(),
+        sellerId: row['seller_id']?.toString(),
+        sellerBasePriceCents:
+            (row['seller_base_price_cents'] as num?)?.toInt(),
+        isWeeklyDeal: isWeeklyDeal,
+        dealBadgeText: row['deal_badge_text']?.toString(),
+        stockQty: stockQty,
+      );
+    }).toList();
   }
 
   Future<List<ProductModel>> fetchProductModelsBySubcategorySlug(
@@ -1528,6 +1607,27 @@ class ProductService {
       if (variants == null || variants.isEmpty) return null;
       final first = variants.first as Map<String, dynamic>;
       return (first[priceField] as num?)?.toInt();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  int? _extractTotalStockQty(Map<String, dynamic> row) {
+    try {
+      final variants = row['product_variants'] as List?;
+      if (variants == null || variants.isEmpty) return null;
+
+      var sum = 0;
+      var sawQty = false;
+      for (final raw in variants) {
+        final item = raw as Map<String, dynamic>;
+        final qty = (item['stock_qty'] as num?)?.toInt();
+        if (qty == null) continue;
+        sawQty = true;
+        if (qty > 0) sum += qty;
+      }
+
+      return sawQty ? sum : null;
     } catch (_) {
       return null;
     }

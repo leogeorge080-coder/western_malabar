@@ -11,11 +11,13 @@ import 'package:western_malabar/features/cart/providers/cart_provider.dart';
 import 'package:western_malabar/features/cart/services/cart_pricing.dart';
 import 'package:western_malabar/features/checkout/models/address_model.dart';
 import 'package:western_malabar/features/checkout/models/checkout_address.dart';
+import 'package:western_malabar/features/checkout/models/delivery_slot_option.dart';
 import 'package:western_malabar/features/checkout/providers/address_provider.dart';
 import 'package:western_malabar/features/checkout/providers/checkout_provider.dart';
 import 'package:western_malabar/features/checkout/screens/order_success_screen.dart';
 import 'package:western_malabar/features/checkout/services/address_service.dart';
 import 'package:western_malabar/features/checkout/services/checkout_service.dart';
+import 'package:western_malabar/features/checkout/services/delivery_slot_service.dart';
 import 'package:western_malabar/features/checkout/services/stripe_payment_service.dart';
 import 'package:western_malabar/features/checkout/utils/checkout_error_formatter.dart';
 import 'package:western_malabar/features/profile/models/profile_model.dart';
@@ -74,6 +76,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   late final TextEditingController _address1Controller;
   late final TextEditingController _address2Controller;
   late final TextEditingController _cityController;
+  late final TextEditingController _substitutionNotesController;
+  late final TextEditingController _promoCodeController;
 
   final StripePaymentService _stripePaymentService =
       const StripePaymentService();
@@ -107,6 +111,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     _address2Controller =
         TextEditingController(text: checkout.address.addressLine2);
     _cityController = TextEditingController(text: checkout.address.city);
+    _substitutionNotesController = TextEditingController(
+      text: checkout.substitutionNotes,
+    );
+    _promoCodeController = TextEditingController(text: checkout.promoCode);
 
     _authStateSub =
         Supabase.instance.client.auth.onAuthStateChange.listen((data) {
@@ -180,6 +188,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     _address1Controller.dispose();
     _address2Controller.dispose();
     _cityController.dispose();
+    _substitutionNotesController.dispose();
+    _promoCodeController.dispose();
     super.dispose();
   }
 
@@ -194,6 +204,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     _address1Controller.clear();
     _address2Controller.clear();
     _cityController.clear();
+    _substitutionNotesController.clear();
+    _promoCodeController.clear();
 
     _emailController.text = preserveEmail
         ? (existingEmail.isNotEmpty ? existingEmail : authEmail)
@@ -263,6 +275,30 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     });
     ref.read(checkoutProvider.notifier).resetAddressState();
     _clearControllers(preserveEmail: true);
+  }
+
+  void _ensureDeliverySlotSelection(List<DeliverySlotOption> options) {
+    if (options.isEmpty) return;
+
+    final checkout = ref.read(checkoutProvider);
+    final selected = options.cast<DeliverySlotOption?>().firstWhere(
+          (option) => option?.label == checkout.deliverySlot,
+          orElse: () => null,
+        );
+
+    if (selected != null && selected.isAvailable) return;
+
+    final fallback = options.cast<DeliverySlotOption?>().firstWhere(
+          (option) => option?.isAvailable == true,
+          orElse: () => options.first,
+        );
+
+    if (fallback == null || fallback.label == checkout.deliverySlot) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(checkoutProvider.notifier).updateDeliverySlot(fallback.label);
+    });
   }
 
   Future<void> _showSavedAddressesSheet(List<AddressModel> addresses) async {
@@ -525,7 +561,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final cartItems = ref.read(cartProvider);
     final notifier = ref.read(checkoutProvider.notifier);
 
-    final requestKey = '${checkout.deliveryType}|${checkout.useRewards}|'
+    final requestKey =
+        '${checkout.deliveryType}|${checkout.useRewards}|${checkout.promoCode}|'
         '${cartItems.map((e) => '${e.product.id}:${e.qty}').join(',')}';
 
     if (cartItems.isEmpty || checkout.deliveryType.isEmpty) {
@@ -534,6 +571,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         eligibleSubtotalCents: 0,
         deliveryFeeCents: 0,
         rewardDiscountCents: 0,
+        promoDiscountCents: 0,
+        promoDeliveryFeeWaivedCents: 0,
+        promoBonusPoints: 0,
+        promoCode: '',
+        promoMessage: '',
         totalCents: 0,
         pointsToRedeem: 0,
       );
@@ -549,6 +591,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             deliveryType: checkout.deliveryType,
             useRewards: checkout.useRewards,
             cartItems: cartItems,
+            promoCode: checkout.promoCode,
             postcode: checkout.deliveryType == 'home_delivery'
                 ? (checkout.selectedSavedAddress?.postcode.isNotEmpty == true
                     ? checkout.selectedSavedAddress?.postcode
@@ -575,7 +618,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       final latestCheckout = ref.read(checkoutProvider);
       final latestCartItems = ref.read(cartProvider);
       final latestKey =
-          '${latestCheckout.deliveryType}|${latestCheckout.useRewards}|'
+          '${latestCheckout.deliveryType}|${latestCheckout.useRewards}|${latestCheckout.promoCode}|'
           '${latestCartItems.map((e) => '${e.product.id}:${e.qty}').join(',')}';
 
       if (requestKey != latestKey) return;
@@ -589,6 +632,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         deliveryFeeCents: (summary['delivery_fee_cents'] as num?)?.toInt() ?? 0,
         rewardDiscountCents:
             (summary['reward_discount_cents'] as num?)?.toInt() ?? 0,
+        promoDiscountCents:
+            (summary['promo_discount_cents'] as num?)?.toInt() ?? 0,
+        promoDeliveryFeeWaivedCents:
+            (summary['promo_delivery_fee_waived_cents'] as num?)?.toInt() ?? 0,
+        promoBonusPoints:
+            (summary['promo_bonus_points'] as num?)?.toInt() ?? 0,
+        promoCode: (summary['promo_code'] as String?)?.trim() ?? '',
+        promoMessage: (summary['promo_message'] as String?)?.trim() ?? '',
         totalCents: (summary['total_cents'] as num?)?.toInt() ?? 0,
         pointsToRedeem: (summary['points_to_redeem'] as num?)?.toInt() ??
             (summary['points_redeemed'] as num?)?.toInt() ??
@@ -615,6 +666,23 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     _refreshBackendSummary().whenComplete(() {
       _summaryRefreshInFlight = false;
     });
+  }
+
+  void _applyPromoCode() {
+    final promoCode = _promoCodeController.text.trim().toUpperCase();
+    if (promoCode.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a promo code')),
+      );
+      return;
+    }
+
+    ref.read(checkoutProvider.notifier).updatePromoCode(promoCode);
+  }
+
+  void _clearPromoCode() {
+    _promoCodeController.clear();
+    ref.read(checkoutProvider.notifier).clearPromoCode();
   }
 
   CheckoutAddress _currentManualAddress() {
@@ -690,9 +758,29 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       return;
     }
 
+    final slotIsAvailable = await ref
+        .read(deliverySlotServiceProvider)
+        .validateSelection(
+          deliveryType: checkout.deliveryType,
+          slotLabel: checkout.deliverySlot,
+        );
+
+    if (!slotIsAvailable) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'That delivery slot is no longer available. Please choose another slot.',
+          ),
+        ),
+      );
+      return;
+    }
+
     if (checkout.deliveryType == 'home_delivery' &&
         selectedSavedAddress == null &&
         !PostcodeLookupService.isDeliveryArea(manualAddress.postcode)) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -723,9 +811,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           addressId: selectedSavedAddress?.id,
           deliveryType: checkout.deliveryType,
           deliverySlot: checkout.deliverySlot,
+          substitutionPreference: checkout.substitutionPreference,
+          substitutionNotes: checkout.substitutionNotes,
           paymentMethod: checkout.paymentMethod,
           useRewards: checkout.useRewards,
+          allowSavedPaymentMethods: !_isGuestCheckout,
+          saveCardForFuture:
+              !_isGuestCheckout && checkout.saveCardForFuture,
           cartItems: cartItems,
+          promoCode: checkout.promoCode,
         );
 
         final placedOrder =
@@ -736,9 +830,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                   addressId: selectedSavedAddress?.id,
                   deliveryType: checkout.deliveryType,
                   deliverySlot: checkout.deliverySlot,
+                  substitutionPreference: checkout.substitutionPreference,
+                  substitutionNotes: checkout.substitutionNotes,
                   paymentMethod: checkout.paymentMethod,
                   useRewards: checkout.useRewards,
                   cartItems: cartItems,
+                  promoCode: checkout.promoCode,
                 );
 
         try {
@@ -787,8 +884,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             addressId: selectedSavedAddress?.id,
             deliveryType: checkout.deliveryType,
             deliverySlot: checkout.deliverySlot,
+            substitutionPreference: checkout.substitutionPreference,
+            substitutionNotes: checkout.substitutionNotes,
             paymentMethod: checkout.paymentMethod,
             useRewards: checkout.useRewards,
+            promoCode: checkout.promoCode,
             cartItems: cartItems,
             paymentStatus: paymentStatus,
             stripePaymentIntentId: null,
@@ -862,8 +962,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final checkout = ref.watch(checkoutProvider);
     final cartItems = ref.watch(cartProvider);
     final addressesAsync = ref.watch(addressesProvider);
+    final slotOptionsAsync =
+        ref.watch(deliverySlotOptionsProvider(checkout.deliveryType));
 
-    final summaryRefreshKey = '${checkout.deliveryType}|${checkout.useRewards}|'
+    final summaryRefreshKey =
+        '${checkout.deliveryType}|${checkout.useRewards}|${checkout.promoCode}|'
         '${cartItems.map((e) => '${e.product.id}:${e.qty}').join(',')}';
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -891,6 +994,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final deliveryFeeCents = hasBackendSummary
         ? checkout.backendDeliveryFeeCents
         : pricing.deliveryFeeCents;
+
+    final promoDiscountCents = hasBackendSummary
+        ? checkout.backendPromoDiscountCents
+        : 0;
 
     final appliedRewardCents = hasBackendSummary
         ? checkout.backendRewardDiscountCents
@@ -981,35 +1088,40 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                   const SizedBox(height: 14),
                   _SectionCard(
                     title: 'Delivery Slot',
-                    child: Column(
-                      children: [
-                        _ChoiceTile(
-                          title: 'Tomorrow • 6 PM - 8 PM',
-                          selected:
-                              checkout.deliverySlot == 'Tomorrow • 6 PM - 8 PM',
-                          onTap: () => ref
-                              .read(checkoutProvider.notifier)
-                              .updateDeliverySlot('Tomorrow • 6 PM - 8 PM'),
-                        ),
-                        const SizedBox(height: 10),
-                        _ChoiceTile(
-                          title: 'Tomorrow • 8 PM - 10 PM',
-                          selected: checkout.deliverySlot ==
-                              'Tomorrow • 8 PM - 10 PM',
-                          onTap: () => ref
-                              .read(checkoutProvider.notifier)
-                              .updateDeliverySlot('Tomorrow • 8 PM - 10 PM'),
-                        ),
-                        const SizedBox(height: 10),
-                        _ChoiceTile(
-                          title: 'Saturday • 10 AM - 12 PM',
-                          selected: checkout.deliverySlot ==
-                              'Saturday • 10 AM - 12 PM',
-                          onTap: () => ref
-                              .read(checkoutProvider.notifier)
-                              .updateDeliverySlot('Saturday • 10 AM - 12 PM'),
-                        ),
-                      ],
+                    child: slotOptionsAsync.when(
+                      loading: () => const _InlineLoadingRow(
+                        text: 'Loading delivery slots...',
+                      ),
+                      error: (_, __) => const _AmazonInfoBanner(
+                        icon: Icons.info_outline_rounded,
+                        text:
+                            'Showing standard delivery slots right now. Capacity data is temporarily unavailable.',
+                      ),
+                      data: (options) {
+                        _ensureDeliverySlotSelection(options);
+                        return Column(
+                          children: [
+                            ...List.generate(options.length, (index) {
+                              final option = options[index];
+                              return Padding(
+                                padding: EdgeInsets.only(
+                                  bottom: index == options.length - 1 ? 0 : 10,
+                                ),
+                                child: _ChoiceTile(
+                                  title: option.label,
+                                  subtitle: option.availabilityLabel,
+                                  selected:
+                                      checkout.deliverySlot == option.label,
+                                  enabled: option.isAvailable,
+                                  onTap: () => ref
+                                      .read(checkoutProvider.notifier)
+                                      .updateDeliverySlot(option.label),
+                                ),
+                              );
+                            }),
+                          ],
+                        );
+                      },
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -1037,6 +1149,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                       ],
                     ),
                   ),
+                  if (!isGuestCheckout && checkout.paymentMethod == 'card') ...[
+                    const SizedBox(height: 14),
+                    _SavedCardCheckoutCard(
+                      saveCardForFuture: checkout.saveCardForFuture,
+                      onToggle: (value) => ref
+                          .read(checkoutProvider.notifier)
+                          .setSaveCardForFuture(value),
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   _RewardsCheckoutCard(
                     availableRewardPence: checkout.availableRewardPence,
@@ -1058,6 +1179,124 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                         value ? maxRewardUsableCents : 0,
                       );
                     },
+                  ),
+                  const SizedBox(height: 14),
+                  _SectionCard(
+                    title: 'Promo Code',
+                    child: Column(
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: _CheckoutTextField(
+                                label: 'Promo Code',
+                                controller: _promoCodeController,
+                                onChanged: (_) {},
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            SizedBox(
+                              height: 54,
+                              child: ElevatedButton(
+                                onPressed: checkout.backendSummaryLoading
+                                    ? null
+                                    : _applyPromoCode,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: _wmCheckoutPrimary,
+                                  foregroundColor: Colors.white,
+                                  elevation: 0,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                                child: const Text(
+                                  'Apply',
+                                  style: TextStyle(fontWeight: FontWeight.w800),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (checkout.backendPromoCode.isNotEmpty ||
+                            checkout.promoCode.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  checkout.backendPromoCode.isNotEmpty
+                                      ? 'Applied: ${checkout.backendPromoCode}'
+                                      : 'Pending: ${checkout.promoCode}',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: _wmCheckoutTextStrong,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: _clearPromoCode,
+                                child: const Text(
+                                  'Clear',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                        if (checkout.backendPromoMessage.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          _AmazonInfoBanner(
+                            icon: Icons.local_offer_outlined,
+                            text: checkout.backendPromoMessage,
+                          ),
+                        ],
+                        if (checkout.paymentMethod == 'card' &&
+                            checkout.promoCode.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          const _AmazonInfoBanner(
+                            icon: Icons.info_outline_rounded,
+                            text:
+                                'Promo totals are revalidated after payment. If the basket changes before finalization, the order may need to be retried.',
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  _SectionCard(
+                    title: 'Unavailable Items',
+                    child: Column(
+                      children: [
+                        _ChoiceTile(
+                          title: 'Do not substitute without my approval',
+                          subtitle:
+                              'If something is unavailable, our picker will contact you first. If we cannot reach you, the item will be removed.',
+                          selected:
+                              checkout.substitutionPreference ==
+                                  'no_substitutions',
+                          onTap: () => ref
+                              .read(checkoutProvider.notifier)
+                              .updateSubstitutionPreference(
+                                'no_substitutions',
+                              ),
+                        ),
+                        const SizedBox(height: 12),
+                        _CheckoutTextField(
+                          label: 'Delivery / item instructions (optional)',
+                          controller: _substitutionNotesController,
+                          onChanged: ref
+                              .read(checkoutProvider.notifier)
+                              .updateSubstitutionNotes,
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 14),
                   _SectionCard(
@@ -1087,6 +1326,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                           label: 'Subtotal',
                           value: _money(subtotalCents),
                         ),
+                        if (promoDiscountCents > 0) ...[
+                          const SizedBox(height: 10),
+                          _PriceRow(
+                            label: 'Promo',
+                            value: '-${_money(promoDiscountCents)}',
+                            valueColor: _wmCheckoutSuccess,
+                          ),
+                        ],
                         if (appliedRewardCents > 0) ...[
                           const SizedBox(height: 10),
                           _PriceRow(
@@ -2098,25 +2345,39 @@ class _ChoiceTile extends StatelessWidget {
   final String title;
   final String? subtitle;
   final bool selected;
+  final bool enabled;
   final VoidCallback onTap;
 
   const _ChoiceTile({
     required this.title,
     this.subtitle,
     required this.selected,
+    this.enabled = true,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final borderColor = selected ? _wmCheckoutPrimary : _wmCheckoutBorder;
-    final bgColor = selected ? const Color(0xFFF9FAFB) : _wmCheckoutSurface;
+    final borderColor = !enabled
+        ? const Color(0xFFE5E7EB)
+        : selected
+            ? _wmCheckoutPrimary
+            : _wmCheckoutBorder;
+    final bgColor = !enabled
+        ? const Color(0xFFF9FAFB)
+        : selected
+            ? const Color(0xFFF9FAFB)
+            : _wmCheckoutSurface;
+    final titleColor =
+        enabled ? _wmCheckoutTextStrong : const Color(0xFF9CA3AF);
+    final subtitleColor =
+        enabled ? _wmCheckoutTextSoft : const Color(0xFF9CA3AF);
 
     return Material(
       color: bgColor,
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
-        onTap: onTap,
+        onTap: enabled ? onTap : null,
         borderRadius: BorderRadius.circular(14),
         child: Container(
           width: double.infinity,
@@ -2136,18 +2397,18 @@ class _ChoiceTile extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 14,
-                        color: _wmCheckoutTextStrong,
+                        color: titleColor,
                       ),
                     ),
                     if (subtitle != null) ...[
                       const SizedBox(height: 4),
                       Text(
                         subtitle!,
-                        style: const TextStyle(
-                          color: _wmCheckoutTextSoft,
+                        style: TextStyle(
+                          color: subtitleColor,
                           fontWeight: FontWeight.w600,
                           fontSize: 13,
                         ),
@@ -2161,7 +2422,11 @@ class _ChoiceTile extends StatelessWidget {
                 selected
                     ? Icons.radio_button_checked_rounded
                     : Icons.radio_button_off_rounded,
-                color: selected ? _wmCheckoutPrimary : _wmCheckoutTextMuted,
+                color: !enabled
+                    ? _wmCheckoutTextMuted
+                    : selected
+                        ? _wmCheckoutPrimary
+                        : _wmCheckoutTextMuted,
               ),
             ],
           ),
@@ -2327,6 +2592,82 @@ class _RewardsCheckoutCard extends StatelessWidget {
                 ],
               ],
             ),
+    );
+  }
+}
+
+class _SavedCardCheckoutCard extends StatelessWidget {
+  final bool saveCardForFuture;
+  final ValueChanged<bool> onToggle;
+
+  const _SavedCardCheckoutCard({
+    required this.saveCardForFuture,
+    required this.onToggle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return _SectionCard(
+      title: 'Saved Cards',
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF9FAFB),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: _wmCheckoutBorder),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: _wmCheckoutPrimary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Icon(
+                Icons.account_balance_wallet_outlined,
+                color: _wmCheckoutPrimary,
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Reuse saved cards securely',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      color: _wmCheckoutTextStrong,
+                    ),
+                  ),
+                  SizedBox(height: 4),
+                  Text(
+                    'Stripe will show your saved cards here automatically on future checkouts. Google Pay stays available on supported devices.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: _wmCheckoutTextSoft,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Switch.adaptive(
+              value: saveCardForFuture,
+              onChanged: onToggle,
+              activeThumbColor: _wmCheckoutPrimary,
+              activeTrackColor: _wmCheckoutPrimary.withValues(alpha: 0.35),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

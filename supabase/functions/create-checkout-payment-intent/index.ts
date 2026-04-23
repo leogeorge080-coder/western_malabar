@@ -1,9 +1,18 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@14.25.0?target=deno";
+import {
+  createCustomerEphemeralKey,
+  findOrCreateStripeCustomer,
+} from "../_shared/stripe_customer.ts";
 
 type CartItemInput = {
   product_id?: string;
   qty?: number;
+};
+
+type DeliverySlotRow = {
+  slot_label?: string | null;
+  is_available?: boolean | null;
 };
 
 type ProductRow = {
@@ -19,6 +28,22 @@ type ProductRow = {
   stock_qty: number | null;
   available_qty: number | null;
   name?: string | null;
+};
+
+type CheckoutSummary = {
+  can_place_order?: boolean;
+  blockers?: Array<{ message?: string | null }>;
+  subtotal_cents?: number | null;
+  eligible_subtotal_cents?: number | null;
+  delivery_fee_cents?: number | null;
+  promo_discount_cents?: number | null;
+  promo_delivery_fee_waived_cents?: number | null;
+  promo_bonus_points?: number | null;
+  promo_code_id?: string | null;
+  promo_campaign_id?: string | null;
+  reward_discount_cents?: number | null;
+  points_redeemed?: number | null;
+  total_cents?: number | null;
 };
 
 const stripeSecretKey = Deno.env.get("STRIPE_SECRET_KEY");
@@ -85,31 +110,6 @@ async function fetchAuthenticatedUser(
   return user;
 }
 
-async function fetchRewardPoints(
-  supabaseUrl: string,
-  supabaseAnonKey: string,
-  authHeader: string,
-  userId: string,
-): Promise<number> {
-  const rewardRes = await fetch(
-    `${supabaseUrl}/rest/v1/profiles?id=eq.${userId}&select=reward_points`,
-    {
-      headers: {
-        Authorization: authHeader,
-        apikey: supabaseAnonKey,
-      },
-    },
-  );
-
-  if (!rewardRes.ok) {
-    const rewardText = await rewardRes.text();
-    throw new Error(`Failed to fetch reward points: ${rewardText}`);
-  }
-
-  const rewardData = await rewardRes.json();
-  return Number(rewardData?.[0]?.reward_points ?? 0);
-}
-
 async function fetchProductsByIds(
   supabaseUrl: string,
   supabaseAnonKey: string,
@@ -149,6 +149,72 @@ async function fetchProductsByIds(
   return byId;
 }
 
+async function fetchCheckoutSummary(
+  supabaseUrl: string,
+  supabaseAnonKey: string,
+  authHeader: string,
+  deliveryType: string,
+  useRewards: boolean,
+  cartItems: CartItemInput[],
+  postcode: string | null,
+  promoCode: string | null,
+): Promise<CheckoutSummary> {
+  const res = await fetch(
+    `${supabaseUrl}/rest/v1/rpc/get_checkout_summary_v2_atomic`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: authHeader,
+        apikey: supabaseAnonKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        p_delivery_type: deliveryType,
+        p_use_rewards: useRewards,
+        p_cart_items: cartItems,
+        p_postcode: postcode,
+        p_promo_code: promoCode,
+      }),
+    },
+  );
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Failed to fetch checkout summary: ${text}`);
+  }
+
+  return await res.json() as CheckoutSummary;
+}
+
+async function fetchAvailableDeliverySlots(
+  supabaseUrl: string,
+  supabaseAnonKey: string,
+  authHeader: string,
+  deliveryType: string,
+): Promise<DeliverySlotRow[] | null> {
+  const res = await fetch(
+    `${supabaseUrl}/rest/v1/rpc/get_delivery_slot_options`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: authHeader,
+        apikey: supabaseAnonKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        p_delivery_type: deliveryType,
+      }),
+    },
+  );
+
+  if (!res.ok) {
+    return null;
+  }
+
+  const rows = (await res.json()) as DeliverySlotRow[];
+  return Array.isArray(rows) ? rows : null;
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -176,7 +242,16 @@ serve(async (req) => {
     const body = await req.json();
     const cartItems = body?.cart_items as CartItemInput[] | undefined;
     const deliveryType = body?.delivery_type;
+    const deliverySlot = String(body?.delivery_slot ?? "").trim();
     const useRewards = body?.use_rewards === true;
+    const allowSavedPaymentMethods = body?.allow_saved_payment_methods === true;
+    const saveCardForFuture = body?.save_card_for_future !== false;
+    const substitutionPreference = String(
+      body?.substitution_preference ?? "no_substitutions",
+    ).trim();
+    const substitutionNotes = String(body?.substitution_notes ?? "").trim();
+    const promoCode = String(body?.promo_code ?? "").trim();
+    const postcode = String(body?.address?.postcode ?? "").trim();
 
     if (!Array.isArray(cartItems) || cartItems.length === 0) {
       throw new Error("Cart is empty");
@@ -189,6 +264,27 @@ serve(async (req) => {
       throw new Error("Invalid delivery type");
     }
 
+    if (!deliverySlot) {
+      throw new Error("Delivery slot is required");
+    }
+
+    const slotOptions = await fetchAvailableDeliverySlots(
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+      deliveryType,
+    );
+
+    if (slotOptions != null && slotOptions.length > 0) {
+      const selected = slotOptions.find((slot) =>
+        String(slot.slot_label ?? "") === deliverySlot
+      );
+
+      if (!selected || selected.is_available !== true) {
+        throw new Error("Selected delivery slot is no longer available");
+      }
+    }
+
     const productIds = cartItems.map((item) => String(item?.product_id ?? ""));
     const productsById = await fetchProductsByIds(
       supabaseUrl,
@@ -196,9 +292,6 @@ serve(async (req) => {
       authHeader,
       productIds,
     );
-
-    let subtotal = 0;
-    let eligibleSubtotal = 0;
 
     for (const item of cartItems) {
       const productId = String(item?.product_id ?? "").trim();
@@ -247,58 +340,74 @@ serve(async (req) => {
           `Insufficient available quantity for: ${product.name ?? productId}`,
         );
       }
-
-      const line = unit * qty;
-      subtotal += line;
-
-      if (product.is_frozen !== true) {
-        eligibleSubtotal += line;
-      }
     }
 
-    const deliveryFee =
-      deliveryType === "home_delivery"
-        ? subtotal >= 2000
-          ? 0
-          : 250
-        : 0;
+    const summary = await fetchCheckoutSummary(
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+      deliveryType,
+      useRewards,
+      cartItems,
+      postcode || null,
+      promoCode || null,
+    );
 
-    let rewardDiscount = 0;
-    let pointsToRedeem = 0;
-
-    if (useRewards) {
-      const points = await fetchRewardPoints(
-        supabaseUrl,
-        supabaseAnonKey,
-        authHeader,
-        user.id,
-      );
-
-      const pointsPerBlock = 200;
-      const blockValue = 200;
-
-      const blocks = Math.floor(points / pointsPerBlock);
-      const maxReward = blocks * blockValue;
-
-      rewardDiscount = Math.min(maxReward, eligibleSubtotal);
-      pointsToRedeem =
-        Math.floor(rewardDiscount / blockValue) * pointsPerBlock;
+    if (summary.can_place_order !== true) {
+      const blockerMessage = summary.blockers?.find((blocker) =>
+        typeof blocker?.message === "string" && blocker.message.trim().length > 0
+      )?.message;
+      throw new Error(blockerMessage?.trim() || "Checkout validation failed");
     }
 
-    const total = subtotal - rewardDiscount + deliveryFee;
+    const subtotalCents = Number(summary.subtotal_cents ?? 0);
+    const eligibleSubtotalCents = Number(summary.eligible_subtotal_cents ?? 0);
+    const deliveryFee = Number(summary.delivery_fee_cents ?? 0);
+    const promoDiscount = Number(summary.promo_discount_cents ?? 0);
+    const promoDeliveryFeeWaived = Number(
+      summary.promo_delivery_fee_waived_cents ?? 0,
+    );
+    const promoBonusPoints = Number(summary.promo_bonus_points ?? 0);
+    const rewardDiscount = Number(summary.reward_discount_cents ?? 0);
+    const pointsToRedeem = Number(summary.points_redeemed ?? 0);
+    const total = Number(summary.total_cents ?? 0);
 
     if (!Number.isInteger(total) || total < 0) {
       throw new Error("Invalid total calculation");
     }
 
+    let customerId: string | null = null;
+    let customerEphemeralKeySecret: string | null = null;
+
+    if (allowSavedPaymentMethods && user.is_anonymous !== true) {
+      const customer = await findOrCreateStripeCustomer(stripe, user);
+      customerId = customer.id;
+      customerEphemeralKeySecret = await createCustomerEphemeralKey(
+        stripe,
+        customer.id,
+      );
+    }
+
     const paymentIntent = await stripe.paymentIntents.create({
       amount: total,
       currency: "gbp",
+      customer: customerId ?? undefined,
       automatic_payment_methods: { enabled: true },
+      setup_future_usage: customerId && saveCardForFuture ? "off_session" : undefined,
       metadata: {
         user_id: String(user.id),
+        delivery_type: String(deliveryType),
+        delivery_slot: deliverySlot,
+        promo_code: promoCode,
+        promo_code_id: String(summary.promo_code_id ?? ""),
+        promo_campaign_id: String(summary.promo_campaign_id ?? ""),
+        promo_discount_cents: String(promoDiscount),
+        promo_delivery_fee_waived_cents: String(promoDeliveryFeeWaived),
+        promo_bonus_points: String(promoBonusPoints),
         reward_discount_cents: String(rewardDiscount),
         points_to_redeem: String(pointsToRedeem),
+        substitution_preference: substitutionPreference || "no_substitutions",
+        substitution_notes: substitutionNotes,
       },
     });
 
@@ -306,9 +415,14 @@ serve(async (req) => {
       JSON.stringify({
         clientSecret: paymentIntent.client_secret,
         paymentIntentId: paymentIntent.id,
-        subtotal_cents: subtotal,
-        eligible_subtotal_cents: eligibleSubtotal,
+        customerId,
+        customerEphemeralKeySecret,
+        subtotal_cents: subtotalCents,
+        eligible_subtotal_cents: eligibleSubtotalCents,
         delivery_fee_cents: deliveryFee,
+        promo_discount_cents: promoDiscount,
+        promo_delivery_fee_waived_cents: promoDeliveryFeeWaived,
+        promo_bonus_points: promoBonusPoints,
         reward_discount_cents: rewardDiscount,
         points_to_redeem: pointsToRedeem,
         total_cents: total,

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:western_malabar/features/cart/screens/cart_screen.dart';
 import 'package:western_malabar/features/orders/models/order_detail_model.dart';
 import 'package:western_malabar/features/orders/models/order_item_model.dart';
 import 'package:western_malabar/features/orders/providers/orders_provider.dart';
+import 'package:western_malabar/features/orders/services/reorder_service.dart';
 import 'package:western_malabar/shared/widgets/wm_product_image.dart';
 
 const _wmOrderBg = Color(0xFFF7F7F7);
@@ -94,6 +96,54 @@ class OrderDetailScreen extends ConsumerWidget {
       }
     }
 
+    Future<void> buyAgain(List<OrderItemModel> items) async {
+      try {
+        final result = await ref
+            .read(reorderServiceProvider)
+            .replaceCartWithOrderItems(items);
+
+        if (!context.mounted) return;
+
+        if (!result.hasItems) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'None of the items from this order are available right now.',
+              ),
+            ),
+          );
+          return;
+        }
+
+        final skippedSuffix = result.skippedLineCount > 0
+            ? ' ${result.skippedLineCount} item(s) were unavailable.'
+            : '';
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Added ${result.addedLineCount} item(s) back to your cart.$skippedSuffix',
+            ),
+            action: SnackBarAction(
+              label: 'View cart',
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const CartScreen(),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+      } catch (e) {
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not reorder this order: $e')),
+        );
+      }
+    }
+
     return Scaffold(
       backgroundColor: _wmOrderBg,
       body: SafeArea(
@@ -147,7 +197,9 @@ class OrderDetailScreen extends ConsumerWidget {
                           child: Column(
                             children: [
                               _OrderHeroCard(
-                                  order: order, itemCount: items.length),
+                                order: order,
+                                itemCount: items.length,
+                              ),
                               const SizedBox(height: 14),
                               _OrderTimelineCard(order: order),
                               const SizedBox(height: 14),
@@ -163,7 +215,12 @@ class OrderDetailScreen extends ConsumerWidget {
                                 ),
                               ],
                               const SizedBox(height: 14),
-                              _SupportCard(order: order),
+                              _SupportCard(
+                                order: order,
+                                onBuyAgain: items.isEmpty
+                                    ? null
+                                    : () => buyAgain(items),
+                              ),
                             ],
                           ),
                         ),
@@ -1262,9 +1319,11 @@ class _CancelOrderCard extends StatelessWidget {
 
 class _SupportCard extends StatelessWidget {
   final OrderDetailModel order;
+  final VoidCallback? onBuyAgain;
 
   const _SupportCard({
     required this.order,
+    required this.onBuyAgain,
   });
 
   @override
@@ -1326,6 +1385,26 @@ class _SupportCard extends StatelessWidget {
                 fontSize: 13,
                 fontWeight: FontWeight.w800,
                 color: _wmOrderPrimary,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: onBuyAgain,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _wmOrderPrimary,
+                side: const BorderSide(color: _wmOrderPrimary),
+                minimumSize: const Size.fromHeight(48),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text(
+                'Buy these items again',
+                style: TextStyle(fontWeight: FontWeight.w800),
               ),
             ),
           ),

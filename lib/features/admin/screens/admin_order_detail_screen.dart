@@ -267,6 +267,430 @@ class _AdminOrderDetailScreenState
     }
   }
 
+  Future<void> _showApprovalRequestDialog(
+    BuildContext context,
+    WidgetRef ref,
+    AdminOrderItemModel item,
+  ) async {
+    String selectedMethod =
+        (item.approvalContactMethod ?? '').trim().toLowerCase() == 'phone_call'
+            ? 'phone_call'
+            : 'whatsapp';
+    final notesController = TextEditingController(
+      text: (item.approvalNotes ?? '').trim(),
+    );
+
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) {
+          return StatefulBuilder(
+            builder: (context, setDialogState) {
+              return AlertDialog(
+                title: const Text('Request Customer Approval'),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.productName,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Contact method',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 8),
+                    RadioListTile<String>(
+                      contentPadding: EdgeInsets.zero,
+                      value: 'whatsapp',
+                      groupValue: selectedMethod,
+                      onChanged: (value) {
+                        if (value == null) return;
+                        setDialogState(() => selectedMethod = value);
+                      },
+                      title: const Text('WhatsApp'),
+                    ),
+                    RadioListTile<String>(
+                      contentPadding: EdgeInsets.zero,
+                      value: 'phone_call',
+                      groupValue: selectedMethod,
+                      onChanged: (value) {
+                        if (value == null) return;
+                        setDialogState(() => selectedMethod = value);
+                      },
+                      title: const Text('Phone call'),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: notesController,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: 'Approval notes',
+                        hintText:
+                            'Customer wants same spice level, brand preference, frozen handling note...',
+                      ),
+                    ),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: const Text('Cancel'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    child: const Text('Save'),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
+
+      if (confirmed != true) return;
+
+      await ref.read(adminOrdersServiceProvider).requestOrderItemApproval(
+            orderId: orderId,
+            orderItemId: item.id,
+            contactMethod: selectedMethod,
+            notes: notesController.text.trim(),
+          );
+
+      if (!mounted) return;
+
+      _setFlash(_wmInfo);
+      await ScanFeedback.soft();
+      _refreshOrderViews(ref);
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${item.productName} moved to approval required (${selectedMethod == 'whatsapp' ? 'WhatsApp' : 'Phone call'})',
+          ),
+          backgroundColor: _wmInfo,
+        ),
+      );
+    } catch (e) {
+      _setFlash(_wmDanger);
+      await ScanFeedback.error();
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$e'),
+          backgroundColor: _wmDanger,
+        ),
+      );
+    } finally {
+      notesController.dispose();
+    }
+  }
+
+  Future<void> _submitApprovedReplacementBarcode({
+    required BuildContext context,
+    required WidgetRef ref,
+    required AdminOrderItemModel item,
+    required String barcode,
+  }) async {
+    final cleanBarcode = barcode.trim();
+    if (cleanBarcode.isEmpty) return;
+
+    try {
+      final candidate = await ref
+          .read(adminOrdersServiceProvider)
+          .findReplacementProductByBarcode(cleanBarcode);
+
+      if (!mounted) return;
+
+      if (candidate == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No active product found for that barcode'),
+            backgroundColor: _wmDanger,
+          ),
+        );
+        return;
+      }
+
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) {
+          return AlertDialog(
+            title: const Text('Add Approved Replacement'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Original item: ${item.productName}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Replacement: ${candidate.productName}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                if ((candidate.barcode ?? '').isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Barcode: ${candidate.barcode}',
+                    style: const TextStyle(color: _wmTextSoft),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Text(
+                  candidate.isFrozen
+                      ? 'This approved replacement is a frozen item.'
+                      : 'This approved replacement will be added to the picking list.',
+                  style: const TextStyle(color: _wmTextSoft),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'This will short-pick the remaining original quantity and add a new replacement item for the picker to verify.',
+                  style: TextStyle(color: _wmTextSoft),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Add'),
+              ),
+            ],
+          );
+        },
+      );
+
+      if (approved != true) return;
+
+      final result =
+          await ref.read(adminOrdersServiceProvider).addApprovedReplacementByBarcode(
+                orderId: orderId,
+                orderItemId: item.id,
+                barcode: cleanBarcode,
+                contactMethod: item.approvalContactMethod,
+                notes: item.approvalNotes,
+              );
+
+      if (!mounted) return;
+
+      _setFlash(_wmSuccess);
+      await ScanFeedback.success();
+      _refreshOrderViews(ref);
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.message),
+          backgroundColor: _wmSuccess,
+        ),
+      );
+    } catch (e) {
+      _setFlash(_wmDanger);
+      await ScanFeedback.error();
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$e'),
+          backgroundColor: _wmDanger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _showApprovedReplacementOptions(
+    BuildContext context,
+    WidgetRef ref,
+    AdminOrderItemModel item,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _wmSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Center(
+                  child: SizedBox(
+                    width: 42,
+                    child: Divider(thickness: 4),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Add Approved Replacement',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w900,
+                    color: _wmTextStrong,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  item.productName,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: _wmTextSoft,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(sheetContext);
+                      final scannedValue = await Navigator.of(context).push<String>(
+                        MaterialPageRoute(
+                          builder: (_) => const _ItemBarcodeScanScreen(),
+                        ),
+                      );
+                      if (!mounted) return;
+                      if (scannedValue == null || scannedValue.trim().isEmpty) {
+                        return;
+                      }
+                      await _submitApprovedReplacementBarcode(
+                        context: context,
+                        ref: ref,
+                        item: item,
+                        barcode: scannedValue,
+                      );
+                    },
+                    icon: const Icon(Icons.qr_code_scanner_rounded),
+                    label: const Text(
+                      'Scan Replacement Barcode',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _wmPrimary,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(52),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(sheetContext);
+                      final barcode = await Navigator.of(context).push<String>(
+                        MaterialPageRoute(
+                          fullscreenDialog: true,
+                          builder: (_) => const _ManualCodeEntryScreen(
+                            title: 'Enter Replacement Barcode',
+                            hintText: 'e.g. 9000000000001',
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                      );
+                      if (!mounted) return;
+                      if (barcode == null || barcode.trim().isEmpty) return;
+                      await _submitApprovedReplacementBarcode(
+                        context: context,
+                        ref: ref,
+                        item: item,
+                        barcode: barcode,
+                      );
+                    },
+                    icon: const Icon(Icons.keyboard_rounded),
+                    label: const Text(
+                      'Enter Barcode Manually',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: _wmPrimary,
+                      side: const BorderSide(color: _wmPrimary),
+                      minimumSize: const Size.fromHeight(52),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPickItemTile({
+    required BuildContext context,
+    required WidgetRef ref,
+    required AdminOrderItemModel item,
+    required bool canShortPick,
+  }) {
+    final child = _ItemTile(
+      item: item,
+      canShortPick: canShortPick,
+      onShortPickTap: () => _showShortPickDialog(
+        context,
+        ref,
+        item,
+      ),
+      onApprovedReplacementTap: item.isApprovalRequired
+          ? () => _showApprovedReplacementOptions(context, ref, item)
+          : null,
+    );
+
+    final canSwipeForApproval = canShortPick && item.canRequestApproval;
+    if (!canSwipeForApproval) return child;
+
+    return Dismissible(
+      key: ValueKey('approval-${item.id}'),
+      direction: DismissDirection.startToEnd,
+      confirmDismiss: (_) async {
+        await _showApprovalRequestDialog(context, ref, item);
+        return false;
+      },
+      background: Container(
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        decoration: BoxDecoration(
+          color: _wmInfoBg,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: _wmInfoBorder),
+        ),
+        child: const Row(
+          children: [
+            Icon(Icons.swipe_right_alt_rounded, color: _wmInfo),
+            SizedBox(width: 10),
+            Text(
+              'Swipe to request approval',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                color: _wmInfo,
+              ),
+            ),
+          ],
+        ),
+      ),
+      child: child,
+    );
+  }
+
   Future<void> _reopenPickingSession(
     BuildContext context,
     WidgetRef ref,
@@ -805,7 +1229,9 @@ class _AdminOrderDetailScreenState
                                                 padding: const EdgeInsets.only(
                                                   bottom: 10,
                                                 ),
-                                                child: _ItemTile(
+                                                child: _buildPickItemTile(
+                                                  context: context,
+                                                  ref: ref,
                                                   item: item,
                                                   canShortPick:
                                                       !_bagQrVerified &&
@@ -813,12 +1239,6 @@ class _AdminOrderDetailScreenState
                                                           !isOutForDelivery &&
                                                           !isDelivered &&
                                                           !item.isResolved,
-                                                  onShortPickTap: () =>
-                                                      _showShortPickDialog(
-                                                    context,
-                                                    ref,
-                                                    item,
-                                                  ),
                                                 ),
                                               ),
                                             ),
@@ -853,7 +1273,9 @@ class _AdminOrderDetailScreenState
                                                 padding: const EdgeInsets.only(
                                                   bottom: 10,
                                                 ),
-                                                child: _ItemTile(
+                                                child: _buildPickItemTile(
+                                                  context: context,
+                                                  ref: ref,
                                                   item: item,
                                                   canShortPick:
                                                       !_bagQrVerified &&
@@ -861,12 +1283,6 @@ class _AdminOrderDetailScreenState
                                                           !isOutForDelivery &&
                                                           !isDelivered &&
                                                           !item.isResolved,
-                                                  onShortPickTap: () =>
-                                                      _showShortPickDialog(
-                                                    context,
-                                                    ref,
-                                                    item,
-                                                  ),
                                                 ),
                                               ),
                                             ),
@@ -1263,11 +1679,13 @@ class _ItemTile extends StatelessWidget {
   final AdminOrderItemModel item;
   final bool canShortPick;
   final VoidCallback? onShortPickTap;
+  final VoidCallback? onApprovedReplacementTap;
 
   const _ItemTile({
     required this.item,
     this.canShortPick = false,
     this.onShortPickTap,
+    this.onApprovedReplacementTap,
   });
 
   @override
@@ -1350,6 +1768,26 @@ class _ItemTile extends StatelessWidget {
                         background: _wmWarningBg,
                         foreground: _wmWarning,
                       ),
+                    if (item.isApprovalRequired)
+                      _TinyBadge(
+                        label: item.approvalContactMethod == 'phone_call'
+                            ? 'Approval: Phone'
+                            : 'Approval: WhatsApp',
+                        background: _wmInfoBg,
+                        foreground: _wmInfo,
+                      ),
+                    if (item.hasApprovedReplacement)
+                      _TinyBadge(
+                        label: 'Replacement Added',
+                        background: _wmSuccessBg,
+                        foreground: _wmSuccess,
+                      ),
+                    if (item.isReplacement)
+                      _TinyBadge(
+                        label: 'Replacement Item',
+                        background: _wmPrimarySoft,
+                        foreground: _wmPrimary,
+                      ),
                     _TinyBadge(
                       label: item.isFrozen ? 'Frozen' : 'Non-Frozen',
                       background:
@@ -1369,6 +1807,28 @@ class _ItemTile extends StatelessWidget {
                     ),
                   ),
                 ],
+                if ((item.approvalNotes ?? '').trim().isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Approval notes: ${item.approvalNotes}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: _wmInfo,
+                    ),
+                  ),
+                ],
+                if ((item.replacementProductName ?? '').trim().isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Approved replacement: ${item.replacementProductName}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: _wmSuccess,
+                    ),
+                  ),
+                ],
                 if (canShortPick && onShortPickTap != null) ...[
                   const SizedBox(height: 10),
                   Align(
@@ -1382,6 +1842,25 @@ class _ItemTile extends StatelessWidget {
                       ),
                       style: TextButton.styleFrom(
                         foregroundColor: _wmWarning,
+                        padding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ),
+                ],
+                if (item.isApprovalRequired &&
+                    onApprovedReplacementTap != null) ...[
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: onApprovedReplacementTap,
+                      icon: const Icon(Icons.add_box_outlined),
+                      label: const Text(
+                        'Add Approved Replacement',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      style: TextButton.styleFrom(
+                        foregroundColor: _wmPrimary,
                         padding: EdgeInsets.zero,
                       ),
                     ),

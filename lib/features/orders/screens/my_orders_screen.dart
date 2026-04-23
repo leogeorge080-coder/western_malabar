@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:western_malabar/features/cart/screens/cart_screen.dart';
 import 'package:western_malabar/features/orders/models/order_history_model.dart';
 import 'package:western_malabar/features/orders/providers/orders_provider.dart';
 import 'package:western_malabar/features/orders/screens/order_detail_screen.dart';
+import 'package:western_malabar/features/orders/services/reorder_service.dart';
 
 const _wmOrdersBg = Color(0xFFF7F7F7);
 const _wmOrdersSurface = Colors.white;
@@ -73,6 +75,57 @@ class MyOrdersScreen extends ConsumerWidget {
       }
     }
 
+    Future<void> buyAgain(OrderHistoryModel order) async {
+      try {
+        final items = await ref.read(ordersServiceProvider).fetchOrderItems(
+              order.id,
+            );
+        final result = await ref
+            .read(reorderServiceProvider)
+            .replaceCartWithOrderItems(items);
+
+        if (!context.mounted) return;
+
+        if (!result.hasItems) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'None of the items from this order are available right now.',
+              ),
+            ),
+          );
+          return;
+        }
+
+        final skippedSuffix = result.skippedLineCount > 0
+            ? ' ${result.skippedLineCount} item(s) were unavailable.'
+            : '';
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Added ${result.addedLineCount} item(s) back to your cart.$skippedSuffix',
+            ),
+            action: SnackBarAction(
+              label: 'View cart',
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const CartScreen(),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+      } catch (e) {
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not reorder this order: $e')),
+        );
+      }
+    }
+
     return Scaffold(
       backgroundColor: _wmOrdersBg,
       body: SafeArea(
@@ -128,6 +181,7 @@ class MyOrdersScreen extends ConsumerWidget {
                                     onCancel: order.canCustomerCancel
                                         ? () => cancelOrder(order)
                                         : null,
+                                    onBuyAgain: () => buyAgain(order),
                                   ),
                                 );
                               }),
@@ -384,11 +438,13 @@ class _OrderHistoryCard extends StatelessWidget {
   final OrderHistoryModel order;
   final VoidCallback onTap;
   final VoidCallback? onCancel;
+  final VoidCallback onBuyAgain;
 
   const _OrderHistoryCard({
     required this.order,
     required this.onTap,
     this.onCancel,
+    required this.onBuyAgain,
   });
 
   @override
@@ -589,6 +645,24 @@ class _OrderHistoryCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 10),
                   ],
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: onBuyAgain,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _wmOrdersPrimary,
+                        side: const BorderSide(color: _wmOrdersPrimary),
+                        minimumSize: const Size.fromHeight(48),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      child: const Text(
+                        'Buy again',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: OutlinedButton(
                       onPressed: onTap,

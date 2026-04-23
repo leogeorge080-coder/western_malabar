@@ -104,8 +104,15 @@ class AdminOrderModel {
         deliveredAt != null;
   }
 
+  bool get isCancelled {
+    return safeStatus == 'cancelled' ||
+        safeStatus == 'canceled' ||
+        safeAdminStatus == 'cancelled' ||
+        safeAdminStatus == 'canceled';
+  }
+
   bool get isOutForDelivery {
-    if (isDelivered) return false;
+    if (isDelivered || isCancelled) return false;
 
     return safeDeliveryStatus == 'out_for_delivery' ||
         safeStatus == 'out_for_delivery' ||
@@ -113,7 +120,7 @@ class AdminOrderModel {
   }
 
   bool get isPacked {
-    if (isDelivered || isOutForDelivery) return false;
+    if (isDelivered || isOutForDelivery || isCancelled) return false;
 
     return safeStatus == 'packed' ||
         safeAdminStatus == 'packed' ||
@@ -121,22 +128,29 @@ class AdminOrderModel {
   }
 
   bool get isPicked {
-    if (isDelivered || isOutForDelivery || isPacked) return false;
+    if (isDelivered || isOutForDelivery || isPacked || isCancelled) {
+      return false;
+    }
     return safeAdminStatus == 'picked' || safeStatus == 'picked';
   }
 
   bool get isPicking {
-    if (isDelivered || isOutForDelivery || isPacked || isPicked) return false;
+    if (isDelivered || isOutForDelivery || isPacked || isPicked || isCancelled) {
+      return false;
+    }
     return safeAdminStatus == 'picking';
   }
 
   bool get isPartiallyPicked {
-    if (isDelivered || isOutForDelivery || isPacked || isPicked) return false;
+    if (isDelivered || isOutForDelivery || isPacked || isPicked || isCancelled) {
+      return false;
+    }
     return safeAdminStatus == 'partially_picked';
   }
 
   bool get isPending {
-    return !isDelivered &&
+    return !isCancelled &&
+        !isDelivered &&
         !isOutForDelivery &&
         !isPacked &&
         !isPicked &&
@@ -151,6 +165,7 @@ class AdminOrderModel {
   bool get isActiveDeliveryOrder => canDispatch || canDeliver;
 
   String get displayStatusLabel {
+    if (isCancelled) return 'CANCELLED';
     if (isDelivered) return 'DELIVERED';
     if (isOutForDelivery) return 'OUT FOR DELIVERY';
     if (isPacked) return 'PACKED';
@@ -161,6 +176,7 @@ class AdminOrderModel {
   }
 
   String get operationalBucket {
+    if (isCancelled) return 'cancelled';
     if (isDelivered) return 'delivered';
     if (isOutForDelivery) return 'out_for_delivery';
     if (isPacked) return 'packed';
@@ -171,6 +187,7 @@ class AdminOrderModel {
   }
 
   int get statusPriority {
+    if (isCancelled) return 7;
     if (isDelivered) return 0;
     if (isOutForDelivery) return 1;
     if (isPacked) return 2;

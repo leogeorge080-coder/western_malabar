@@ -14,6 +14,9 @@ class StripePaymentResult {
   final String clientSecret;
   final int subtotalCents;
   final int deliveryFeeCents;
+  final int promoDiscountCents;
+  final int promoDeliveryFeeWaivedCents;
+  final int promoBonusPoints;
   final int rewardDiscountCents;
   final int totalCents;
 
@@ -22,6 +25,9 @@ class StripePaymentResult {
     required this.clientSecret,
     required this.subtotalCents,
     required this.deliveryFeeCents,
+    required this.promoDiscountCents,
+    required this.promoDeliveryFeeWaivedCents,
+    required this.promoBonusPoints,
     required this.rewardDiscountCents,
     required this.totalCents,
   });
@@ -35,9 +41,14 @@ class StripePaymentService {
     String? addressId,
     required String deliveryType,
     required String deliverySlot,
+    required String substitutionPreference,
+    required String substitutionNotes,
     required String paymentMethod,
     required bool useRewards,
+    required bool allowSavedPaymentMethods,
+    required bool saveCardForFuture,
     required List<CartItem> cartItems,
+    String? promoCode,
   }) async {
     final session = Supabase.instance.client.auth.currentSession;
     final accessToken = session?.accessToken;
@@ -86,8 +97,14 @@ class StripePaymentService {
         'address_id': addressId,
         'delivery_type': deliveryType,
         'delivery_slot': deliverySlot,
+        'substitution_preference': substitutionPreference,
+        'substitution_notes': substitutionNotes.trim(),
         'payment_method': paymentMethod,
         'use_rewards': useRewards,
+        'allow_saved_payment_methods': allowSavedPaymentMethods,
+        'save_card_for_future': saveCardForFuture,
+        'promo_code':
+            promoCode?.trim().isEmpty ?? true ? null : promoCode?.trim(),
         'cart_items': cartPayload,
       }),
     );
@@ -100,6 +117,9 @@ class StripePaymentService {
 
     final clientSecret = (data['clientSecret'] ?? '').toString();
     final paymentIntentId = (data['paymentIntentId'] ?? '').toString();
+    final customerId = (data['customerId'] ?? '').toString();
+    final customerEphemeralKeySecret =
+        (data['customerEphemeralKeySecret'] ?? '').toString();
 
     if (clientSecret.isEmpty || paymentIntentId.isEmpty) {
       throw Exception('Invalid payment intent response');
@@ -107,6 +127,11 @@ class StripePaymentService {
 
     final subtotalCents = (data['subtotal_cents'] as num?)?.toInt() ?? 0;
     final deliveryFeeCents = (data['delivery_fee_cents'] as num?)?.toInt() ?? 0;
+    final promoDiscountCents =
+        (data['promo_discount_cents'] as num?)?.toInt() ?? 0;
+    final promoDeliveryFeeWaivedCents =
+        (data['promo_delivery_fee_waived_cents'] as num?)?.toInt() ?? 0;
+    final promoBonusPoints = (data['promo_bonus_points'] as num?)?.toInt() ?? 0;
     final rewardDiscountCents =
         (data['reward_discount_cents'] as num?)?.toInt() ?? 0;
     final totalCents = (data['total_cents'] as num?)?.toInt() ?? 0;
@@ -115,6 +140,10 @@ class StripePaymentService {
       paymentSheetParameters: SetupPaymentSheetParameters(
         merchantDisplayName: 'Malabar Hub',
         paymentIntentClientSecret: clientSecret,
+        customerId: customerId.isEmpty ? null : customerId,
+        customerEphemeralKeySecret: customerEphemeralKeySecret.isEmpty
+            ? null
+            : customerEphemeralKeySecret,
         style: ThemeMode.light,
         appearance: const PaymentSheetAppearance(
           colors: PaymentSheetAppearanceColors(
@@ -140,6 +169,9 @@ class StripePaymentService {
       clientSecret: clientSecret,
       subtotalCents: subtotalCents,
       deliveryFeeCents: deliveryFeeCents,
+      promoDiscountCents: promoDiscountCents,
+      promoDeliveryFeeWaivedCents: promoDeliveryFeeWaivedCents,
+      promoBonusPoints: promoBonusPoints,
       rewardDiscountCents: rewardDiscountCents,
       totalCents: totalCents,
     );

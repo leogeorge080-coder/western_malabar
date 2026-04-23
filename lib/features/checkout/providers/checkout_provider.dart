@@ -8,6 +8,7 @@ class CheckoutState {
   final String deliveryType;
   final String deliverySlot;
   final String paymentMethod;
+  final bool saveCardForFuture;
   final bool useRewards;
   final int availableRewardPence;
   final int appliedRewardPence;
@@ -18,6 +19,11 @@ class CheckoutState {
   final int backendEligibleSubtotalCents;
   final int backendDeliveryFeeCents;
   final int backendRewardDiscountCents;
+  final int backendPromoDiscountCents;
+  final int backendPromoDeliveryFeeWaivedCents;
+  final int backendPromoBonusPoints;
+  final String backendPromoCode;
+  final String backendPromoMessage;
   final int backendTotalCents;
   final int backendPointsToRedeem;
   final bool backendSummaryLoading;
@@ -30,12 +36,16 @@ class CheckoutState {
   final String postcodeStatusMessage;
   final String selectedAddressLabel;
   final AddressModel? selectedSavedAddress;
+  final String substitutionPreference;
+  final String substitutionNotes;
+  final String promoCode;
 
   const CheckoutState({
     required this.address,
     required this.deliveryType,
     required this.deliverySlot,
     required this.paymentMethod,
+    required this.saveCardForFuture,
     required this.useRewards,
     required this.availableRewardPence,
     required this.appliedRewardPence,
@@ -46,6 +56,11 @@ class CheckoutState {
     this.backendEligibleSubtotalCents = 0,
     this.backendDeliveryFeeCents = 0,
     this.backendRewardDiscountCents = 0,
+    this.backendPromoDiscountCents = 0,
+    this.backendPromoDeliveryFeeWaivedCents = 0,
+    this.backendPromoBonusPoints = 0,
+    this.backendPromoCode = '',
+    this.backendPromoMessage = '',
     this.backendTotalCents = 0,
     this.backendPointsToRedeem = 0,
     this.backendSummaryLoading = false,
@@ -58,6 +73,9 @@ class CheckoutState {
     required this.postcodeStatusMessage,
     required this.selectedAddressLabel,
     required this.selectedSavedAddress,
+    required this.substitutionPreference,
+    required this.substitutionNotes,
+    required this.promoCode,
   });
 
   factory CheckoutState.initial() {
@@ -66,6 +84,7 @@ class CheckoutState {
       deliveryType: 'home_delivery',
       deliverySlot: 'Tomorrow • 6 PM - 8 PM',
       paymentMethod: 'cod',
+      saveCardForFuture: true,
       useRewards: false,
       availableRewardPence: 0,
       appliedRewardPence: 0,
@@ -79,6 +98,9 @@ class CheckoutState {
       postcodeStatusMessage: '',
       selectedAddressLabel: '',
       selectedSavedAddress: null,
+      substitutionPreference: 'no_substitutions',
+      substitutionNotes: '',
+      promoCode: '',
     );
   }
 
@@ -87,6 +109,7 @@ class CheckoutState {
     String? deliveryType,
     String? deliverySlot,
     String? paymentMethod,
+    bool? saveCardForFuture,
     bool? useRewards,
     int? availableRewardPence,
     int? appliedRewardPence,
@@ -97,6 +120,11 @@ class CheckoutState {
     int? backendEligibleSubtotalCents,
     int? backendDeliveryFeeCents,
     int? backendRewardDiscountCents,
+    int? backendPromoDiscountCents,
+    int? backendPromoDeliveryFeeWaivedCents,
+    int? backendPromoBonusPoints,
+    String? backendPromoCode,
+    String? backendPromoMessage,
     int? backendTotalCents,
     int? backendPointsToRedeem,
     bool? backendSummaryLoading,
@@ -109,6 +137,9 @@ class CheckoutState {
     String? postcodeStatusMessage,
     String? selectedAddressLabel,
     AddressModel? selectedSavedAddress,
+    String? substitutionPreference,
+    String? substitutionNotes,
+    String? promoCode,
     bool clearSelectedSavedAddress = false,
   }) {
     return CheckoutState(
@@ -116,6 +147,7 @@ class CheckoutState {
       deliveryType: deliveryType ?? this.deliveryType,
       deliverySlot: deliverySlot ?? this.deliverySlot,
       paymentMethod: paymentMethod ?? this.paymentMethod,
+      saveCardForFuture: saveCardForFuture ?? this.saveCardForFuture,
       useRewards: useRewards ?? this.useRewards,
       availableRewardPence: availableRewardPence ?? this.availableRewardPence,
       appliedRewardPence: appliedRewardPence ?? this.appliedRewardPence,
@@ -129,6 +161,15 @@ class CheckoutState {
           backendDeliveryFeeCents ?? this.backendDeliveryFeeCents,
       backendRewardDiscountCents:
           backendRewardDiscountCents ?? this.backendRewardDiscountCents,
+      backendPromoDiscountCents:
+          backendPromoDiscountCents ?? this.backendPromoDiscountCents,
+      backendPromoDeliveryFeeWaivedCents:
+          backendPromoDeliveryFeeWaivedCents ??
+              this.backendPromoDeliveryFeeWaivedCents,
+      backendPromoBonusPoints:
+          backendPromoBonusPoints ?? this.backendPromoBonusPoints,
+      backendPromoCode: backendPromoCode ?? this.backendPromoCode,
+      backendPromoMessage: backendPromoMessage ?? this.backendPromoMessage,
       backendTotalCents: backendTotalCents ?? this.backendTotalCents,
       backendPointsToRedeem:
           backendPointsToRedeem ?? this.backendPointsToRedeem,
@@ -146,6 +187,10 @@ class CheckoutState {
       selectedSavedAddress: clearSelectedSavedAddress
           ? null
           : (selectedSavedAddress ?? this.selectedSavedAddress),
+      substitutionPreference:
+          substitutionPreference ?? this.substitutionPreference,
+      substitutionNotes: substitutionNotes ?? this.substitutionNotes,
+      promoCode: promoCode ?? this.promoCode,
     );
   }
 }
@@ -278,6 +323,47 @@ class CheckoutNotifier extends StateNotifier<CheckoutState> {
     state = state.copyWith(paymentMethod: value);
   }
 
+  void setSaveCardForFuture(bool value) {
+    if (state.saveCardForFuture == value) return;
+    state = state.copyWith(saveCardForFuture: value);
+  }
+
+  void updateSubstitutionPreference(String value) {
+    if (state.substitutionPreference == value) return;
+    state = state.copyWith(substitutionPreference: value);
+  }
+
+  void updateSubstitutionNotes(String value) {
+    if (state.substitutionNotes == value) return;
+    state = state.copyWith(substitutionNotes: value);
+  }
+
+  void updatePromoCode(String value) {
+    final normalized = value.trim().toUpperCase();
+    if (state.promoCode == normalized) return;
+    state = state.copyWith(promoCode: normalized);
+  }
+
+  void clearPromoCode() {
+    if (state.promoCode.isEmpty &&
+        state.backendPromoCode.isEmpty &&
+        state.backendPromoDiscountCents == 0 &&
+        state.backendPromoDeliveryFeeWaivedCents == 0 &&
+        state.backendPromoBonusPoints == 0 &&
+        state.backendPromoMessage.isEmpty) {
+      return;
+    }
+
+    state = state.copyWith(
+      promoCode: '',
+      backendPromoCode: '',
+      backendPromoDiscountCents: 0,
+      backendPromoDeliveryFeeWaivedCents: 0,
+      backendPromoBonusPoints: 0,
+      backendPromoMessage: '',
+    );
+  }
+
   void setRewardsLoading(bool value) {
     if (state.rewardsLoading == value) return;
     state = state.copyWith(rewardsLoading: value);
@@ -332,6 +418,11 @@ class CheckoutNotifier extends StateNotifier<CheckoutState> {
     required int eligibleSubtotalCents,
     required int deliveryFeeCents,
     required int rewardDiscountCents,
+    required int promoDiscountCents,
+    required int promoDeliveryFeeWaivedCents,
+    required int promoBonusPoints,
+    String promoCode = '',
+    String promoMessage = '',
     required int totalCents,
     required int pointsToRedeem,
   }) {
@@ -340,6 +431,11 @@ class CheckoutNotifier extends StateNotifier<CheckoutState> {
       backendEligibleSubtotalCents: eligibleSubtotalCents,
       backendDeliveryFeeCents: deliveryFeeCents,
       backendRewardDiscountCents: rewardDiscountCents,
+      backendPromoDiscountCents: promoDiscountCents,
+      backendPromoDeliveryFeeWaivedCents: promoDeliveryFeeWaivedCents,
+      backendPromoBonusPoints: promoBonusPoints,
+      backendPromoCode: promoCode,
+      backendPromoMessage: promoMessage,
       backendTotalCents: totalCents,
       backendPointsToRedeem: pointsToRedeem,
       backendSummaryLoading: false,

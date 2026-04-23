@@ -69,6 +69,10 @@ class CartState extends StateNotifier<List<CartItem>> {
     state = const [];
   }
 
+  void replaceWith(List<CartItem> items) {
+    state = List<CartItem>.unmodifiable(items);
+  }
+
   void clear() => reset();
 
   int get itemCount => state.fold(0, (s, e) => s + e.qty);

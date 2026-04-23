@@ -35,9 +35,12 @@ class CheckoutService {
     String? addressId,
     required String deliveryType,
     required String deliverySlot,
+    required String substitutionPreference,
+    required String substitutionNotes,
     required String paymentMethod,
     required List<CartItem> cartItems,
     required bool useRewards,
+    String? promoCode,
     String? paymentStatus,
     String? stripePaymentIntentId,
     double? latitude,
@@ -75,6 +78,8 @@ class CheckoutService {
         'address_line1': address.addressLine1,
         'address_line2': address.addressLine2,
         'city': address.city,
+        'substitution_preference': substitutionPreference,
+        'substitution_notes': substitutionNotes.trim(),
       };
 
       _logDebug('CHECKOUT USER ID: ${supabase.auth.currentUser?.id}');
@@ -91,8 +96,8 @@ class CheckoutService {
       _logDebug('useRewards=$useRewards');
       _logDebug('cartItems=${cartPayload.length}');
 
-      final raw = await supabase.rpc(
-        'place_order_atomic',
+      final raw = await supabase.rpc<dynamic>(
+        'place_order_v2_atomic',
         params: {
           'p_address': addressPayload,
           'p_address_id': safeAddressId,
@@ -103,6 +108,8 @@ class CheckoutService {
           'p_stripe_payment_intent_id': stripePaymentIntentId,
           'p_use_rewards': useRewards,
           'p_cart_items': cartPayload,
+          'p_promo_code':
+              promoCode?.trim().isEmpty ?? true ? null : promoCode?.trim(),
         },
       );
 
@@ -147,9 +154,12 @@ class CheckoutService {
     String? addressId,
     required String deliveryType,
     required String deliverySlot,
+    required String substitutionPreference,
+    required String substitutionNotes,
     required String paymentMethod,
     required bool useRewards,
     required List<CartItem> cartItems,
+    String? promoCode,
   }) async {
     try {
       _logDebug('--- PLACE ORDER AFTER PAYMENT START ---');
@@ -180,6 +190,8 @@ class CheckoutService {
         'address_line1': address.addressLine1,
         'address_line2': address.addressLine2,
         'city': address.city,
+        'substitution_preference': substitutionPreference,
+        'substitution_notes': substitutionNotes.trim(),
       };
 
       final session = supabase.auth.currentSession;
@@ -205,8 +217,12 @@ class CheckoutService {
           'address_id': safeAddressId,
           'delivery_type': deliveryType,
           'delivery_slot': deliverySlot,
+          'substitution_preference': substitutionPreference,
+          'substitution_notes': substitutionNotes.trim(),
           'payment_method': paymentMethod,
           'use_rewards': useRewards,
+          'promo_code':
+              promoCode?.trim().isEmpty ?? true ? null : promoCode?.trim(),
           'cart_items': cartPayload,
         }),
       );
@@ -257,17 +273,20 @@ class CheckoutService {
     required bool useRewards,
     required List<CartItem> cartItems,
     String? postcode,
+    String? promoCode,
   }) async {
     final cartPayload = _buildCartPayload(cartItems);
 
-    final raw = await supabase.rpc(
-      'get_checkout_summary_atomic',
+    final raw = await supabase.rpc<dynamic>(
+      'get_checkout_summary_v2_atomic',
       params: {
         'p_delivery_type': deliveryType,
         'p_use_rewards': useRewards,
         'p_cart_items': cartPayload,
         'p_postcode':
             postcode?.trim().isEmpty ?? true ? null : postcode?.trim(),
+        'p_promo_code':
+            promoCode?.trim().isEmpty ?? true ? null : promoCode?.trim(),
       },
     );
 

@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:western_malabar/features/admin/screens/admin_finance_screen.dart';
 import 'package:western_malabar/features/admin/screens/admin_orders_screen.dart';
+import 'package:western_malabar/features/admin/screens/admin_promo_screen.dart';
+import 'package:western_malabar/features/admin/screens/admin_purchase_orders_screen.dart';
+import 'package:western_malabar/features/admin/screens/admin_stock_report_screen.dart';
 import 'package:western_malabar/features/admin/screens/admin_products_screen.dart';
 import 'package:western_malabar/features/delivery/screens/delivery_orders_screen.dart';
 import 'package:western_malabar/features/admin_product_requests/screens/admin_product_requests_screen.dart';
@@ -17,6 +20,7 @@ import 'package:western_malabar/features/checkout/screens/saved_addresses_screen
 import 'package:western_malabar/features/orders/screens/my_orders_screen.dart';
 import 'package:western_malabar/features/profile/models/profile_model.dart';
 import 'package:western_malabar/features/profile/providers/profile_provider.dart';
+import 'package:western_malabar/features/profile/screens/wallet_cards_screen.dart';
 import 'package:western_malabar/features/rewards/screens/rewards_screen.dart';
 import 'package:western_malabar/features/seller/providers/seller_session_provider.dart';
 import 'package:western_malabar/features/seller/screens/seller_products_screen.dart';
@@ -573,6 +577,21 @@ class _SignedInProfileContent extends ConsumerWidget {
                 ),
                 const SizedBox(height: 10),
                 _ProfileMenuTile(
+                  icon: Icons.account_balance_wallet_outlined,
+                  title: 'Wallet & Cards',
+                  subtitle: 'Manage saved cards for faster checkout',
+                  onTap: isBusy
+                      ? null
+                      : () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const WalletCardsScreen(),
+                            ),
+                          );
+                        },
+                ),
+                const SizedBox(height: 10),
+                _ProfileMenuTile(
                   icon: Icons.access_time_rounded,
                   title: 'Delivery Slots',
                   subtitle: 'Preferred delivery timings coming soon',
@@ -660,6 +679,60 @@ class _SignedInProfileContent extends ConsumerWidget {
                                 MaterialPageRoute<void>(
                                   builder: (_) => const AdminGuard(
                                     child: AdminFinanceScreen(),
+                                  ),
+                                ),
+                              );
+                            },
+                    ),
+                    const SizedBox(height: 10),
+                    _ProfileMenuTile(
+                      icon: Icons.local_offer_outlined,
+                      title: 'Promo Engine',
+                      subtitle:
+                          'Create and manage offers, discount codes, and campaign status',
+                      onTap: isBusy
+                          ? null
+                          : () async {
+                              await Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const AdminGuard(
+                                    child: AdminPromoScreen(),
+                                  ),
+                                ),
+                              );
+                            },
+                    ),
+                    const SizedBox(height: 10),
+                    _ProfileMenuTile(
+                      icon: Icons.inventory_2_outlined,
+                      title: 'Stock Report',
+                      subtitle:
+                          'See low-stock and out-of-stock items first, aligned with stock_qty',
+                      onTap: isBusy
+                          ? null
+                          : () async {
+                              await Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const AdminGuard(
+                                    child: AdminStockReportScreen(),
+                                  ),
+                                ),
+                              );
+                            },
+                    ),
+                    const SizedBox(height: 10),
+                    _ProfileMenuTile(
+                      icon: Icons.receipt_long_outlined,
+                      title: 'Purchase Orders',
+                      subtitle:
+                          'Generate demand-based replenishment PDFs by brand',
+                      onTap: isBusy
+                          ? null
+                          : () async {
+                              await Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const AdminGuard(
+                                    child: AdminPurchaseOrdersScreen(),
                                   ),
                                 ),
                               );
@@ -965,6 +1038,21 @@ class _OperationsAccessCard extends StatelessWidget {
                   MaterialPageRoute<void>(
                     builder: (_) => const AdminGuard(
                       child: AdminFinanceScreen(),
+                    ),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 10),
+            _OpsActionButton(
+              icon: Icons.receipt_long_outlined,
+              label: 'Open Purchase Orders',
+              filled: true,
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const AdminGuard(
+                      child: AdminPurchaseOrdersScreen(),
                     ),
                   ),
                 );

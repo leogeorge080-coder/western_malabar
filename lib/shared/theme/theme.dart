@@ -1,5 +1,6 @@
 // lib/theme.dart
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// Brand palette (compile-time consts)
 class WMTheme {
@@ -9,6 +10,7 @@ class WMTheme {
   static const Color gold = Color(0xFFFFC857); // accent / CTA
   static const Color lightGold = Color(0xFFFFF4DE); // soft surface bg
   static const Color softBg = Color(0xFFF9FAFB); // scaffold bg
+  static const Color chromeSurface = Color(0xFFF5F0FA); // status/app chrome
 
   // Greys / text
   static const Color text = Color(0xFF121212);
@@ -40,14 +42,22 @@ ThemeData _buildLightTheme() {
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
-    scaffoldBackgroundColor: Colors.white,
+    scaffoldBackgroundColor: WMTheme.softBg,
 
     // AppBar
     appBarTheme: const AppBarTheme(
-      backgroundColor: Colors.transparent,
+      backgroundColor: WMTheme.chromeSurface,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       centerTitle: false,
+      scrolledUnderElevation: 0,
+      systemOverlayStyle: SystemUiOverlayStyle(
+        statusBarColor: WMTheme.chromeSurface,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+        systemNavigationBarColor: Colors.white,
+        systemNavigationBarIconBrightness: Brightness.dark,
+      ),
       iconTheme: IconThemeData(color: WMTheme.purple),
       titleTextStyle: TextStyle(
         fontWeight: FontWeight.w800,
