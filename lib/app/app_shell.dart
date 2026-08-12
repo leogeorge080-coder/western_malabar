@@ -73,9 +73,6 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final cartItems = ref.watch(cartProvider);
-    final cartCount = cartItems.fold<int>(0, (sum, item) => sum + item.qty);
-
     return PopScope(
       canPop: _index == 0,
       onPopInvokedWithResult: (didPop, result) {
@@ -93,7 +90,6 @@ class _AppShellState extends ConsumerState<AppShell> {
         ),
         bottomNavigationBar: _WMCustomBottomNav(
           currentIndex: _index,
-          cartCount: cartCount,
           onTap: _onTap,
         ),
       ),
@@ -101,19 +97,23 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 }
 
-class _WMCustomBottomNav extends StatelessWidget {
+class _WMCustomBottomNav extends ConsumerWidget {
   final int currentIndex;
-  final int cartCount;
   final ValueChanged<int> onTap;
 
   const _WMCustomBottomNav({
     required this.currentIndex,
-    required this.cartCount,
     required this.onTap,
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cartCount = ref.watch(
+      cartProvider.select(
+        (items) => items.fold<int>(0, (sum, item) => sum + item.qty),
+      ),
+    );
+
     return Container(
       height: 86,
       padding: const EdgeInsets.only(bottom: 8),

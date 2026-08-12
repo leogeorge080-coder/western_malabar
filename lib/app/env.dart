@@ -7,6 +7,11 @@ class Env {
   static String get postcodeApiKey => dotenv.env['POSTCODE_API_KEY']!;
   static String get stripePublishableKey =>
       dotenv.env['STRIPE_PUBLISHABLE_KEY']!;
+  static String? get googleWebServerClientId {
+    final value = dotenv.env['GOOGLE_WEB_SERVER_CLIENT_ID']?.trim();
+    if (value == null || value.isEmpty) return null;
+    return value;
+  }
   static String? get stripeMerchantIdentifier {
     final value = dotenv.env['STRIPE_MERCHANT_IDENTIFIER']?.trim();
     if (value == null || value.isEmpty) return null;

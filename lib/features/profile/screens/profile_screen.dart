@@ -11,6 +11,7 @@ import 'package:western_malabar/features/delivery/screens/delivery_orders_screen
 import 'package:western_malabar/features/admin_product_requests/screens/admin_product_requests_screen.dart';
 import 'package:western_malabar/features/auth/providers/access_provider.dart';
 import 'package:western_malabar/features/auth/providers/auth_provider.dart';
+import 'package:western_malabar/features/auth/screens/auth_entry_screen.dart';
 import 'package:western_malabar/features/auth/widgets/access_guards.dart';
 import 'package:western_malabar/features/cart/providers/cart_provider.dart';
 import 'package:western_malabar/features/checkout/models/address_model.dart';
@@ -20,6 +21,7 @@ import 'package:western_malabar/features/checkout/screens/saved_addresses_screen
 import 'package:western_malabar/features/orders/screens/my_orders_screen.dart';
 import 'package:western_malabar/features/profile/models/profile_model.dart';
 import 'package:western_malabar/features/profile/providers/profile_provider.dart';
+import 'package:western_malabar/features/profile/screens/legal_account_screen.dart';
 import 'package:western_malabar/features/profile/screens/wallet_cards_screen.dart';
 import 'package:western_malabar/features/rewards/screens/rewards_screen.dart';
 import 'package:western_malabar/features/seller/providers/seller_session_provider.dart';
@@ -40,10 +42,15 @@ const _wmProfilePrimaryDark = Color(0xFF171A20);
 
 const _wmProfileAmber = Color(0xFFF59E0B);
 const _wmProfileAmberDark = Color(0xFFD97706);
-const _wmProfileAmberSoft = Color(0xFFFFF7ED);
-
-const _wmProfileSuccess = Color(0xFF15803D);
 const _wmProfileDanger = Color(0xFFDC2626);
+
+void _openLegalAndAccountScreen(BuildContext context) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => const LegalAccountScreen(),
+    ),
+  );
+}
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
@@ -298,6 +305,38 @@ class _SignedOutProfileView extends ConsumerWidget {
                       const SizedBox(height: 18),
                       SizedBox(
                         width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: isBusy
+                              ? null
+                              : () async {
+                                  await Navigator.of(context).push<bool>(
+                                    MaterialPageRoute(
+                                      builder: (_) => const AuthEntryScreen(
+                                        title: 'Sign in to your account',
+                                        subtitle:
+                                            'Use your phone, Google, or email to save addresses, track orders, and access rewards.',
+                                      ),
+                                    ),
+                                  );
+                                },
+                          icon: const Icon(Icons.phone_iphone_rounded),
+                          label: const Text(
+                            'Continue with Phone',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(54),
+                            backgroundColor: _wmProfileAmber,
+                            foregroundColor: Colors.black,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
                         child: ElevatedButton.icon(
                           onPressed: isBusy
                               ? null
@@ -368,26 +407,27 @@ class _SignedOutProfileView extends ConsumerWidget {
                 const SizedBox(height: 16),
                 const _SignedOutBenefitsCard(),
                 const SizedBox(height: 16),
-                const _InfoSectionCard(
+                _InfoSectionCard(
                   title: 'Support',
                   child: Column(
                     children: [
-                      _ProfileMenuTile(
+                      const _ProfileMenuTile(
                         icon: Icons.headset_mic_outlined,
                         title: 'Help & Support',
                         subtitle: 'Need help with an order or delivery?',
                       ),
-                      SizedBox(height: 10),
-                      _ProfileMenuTile(
+                      const SizedBox(height: 10),
+                      const _ProfileMenuTile(
                         icon: Icons.info_outline_rounded,
                         title: 'About Western Malabar',
                         subtitle: 'Learn more about our store',
                       ),
-                      SizedBox(height: 10),
+                      const SizedBox(height: 10),
                       _ProfileMenuTile(
                         icon: Icons.policy_outlined,
-                        title: 'Privacy & Terms',
-                        subtitle: 'Read our store policies',
+                        title: 'Legal & Account',
+                        subtitle: 'Privacy, terms, and account deletion',
+                        onTap: () => _openLegalAndAccountScreen(context),
                       ),
                     ],
                   ),
@@ -553,7 +593,7 @@ class _SignedInProfileContent extends ConsumerWidget {
                       error: (_, __) => 'Saved addresses',
                       data: (List<AddressModel> addresses) =>
                           '${addresses.length} saved address(es)',
-                    ) as String;
+                    );
 
                     return _ProfileMenuTile(
                       icon: Icons.location_on_outlined,
@@ -798,27 +838,28 @@ class _SignedInProfileContent extends ConsumerWidget {
             ),
           ],
           const SizedBox(height: 14),
-          const _InfoSectionCard(
+          _InfoSectionCard(
             title: 'Support',
             subtitle: 'Help, policies, and store information.',
             child: Column(
               children: [
-                _ProfileMenuTile(
+                const _ProfileMenuTile(
                   icon: Icons.headset_mic_outlined,
                   title: 'Help & Support',
                   subtitle: 'Need help with an order or delivery?',
                 ),
-                SizedBox(height: 10),
-                _ProfileMenuTile(
+                const SizedBox(height: 10),
+                const _ProfileMenuTile(
                   icon: Icons.info_outline_rounded,
                   title: 'About Western Malabar',
                   subtitle: 'Learn more about our store',
                 ),
-                SizedBox(height: 10),
+                const SizedBox(height: 10),
                 _ProfileMenuTile(
                   icon: Icons.policy_outlined,
-                  title: 'Privacy & Terms',
-                  subtitle: 'Read our store policies',
+                  title: 'Legal & Account',
+                  subtitle: 'Privacy, terms, and account deletion',
+                  onTap: () => _openLegalAndAccountScreen(context),
                 ),
               ],
             ),

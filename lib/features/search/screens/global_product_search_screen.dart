@@ -1263,28 +1263,14 @@ class _SearchEmptyState extends ConsumerWidget {
       children: [
         if (state.recentQueries.isNotEmpty) ...[
           _RecentSectionHeader(queries: state.recentQueries),
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: _wmSearchBorder),
-              boxShadow: const [
-                BoxShadow(
-                    color: Color(0x05000000),
-                    blurRadius: 6,
-                    offset: Offset(0, 2))
-              ],
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: List.generate(
-                state.recentQueries.length,
-                (index) => _RecentSearchRow(
-                  query: state.recentQueries[index],
-                  isLast: index == state.recentQueries.length - 1,
-                ),
-              ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: state.recentQueries
+                  .map((query) => _RecentSearchPill(query: query))
+                  .toList(),
             ),
           ),
           const SizedBox(height: 18),
@@ -1379,56 +1365,65 @@ class _SearchSectionLabel extends StatelessWidget {
   }
 }
 
-class _RecentSearchRow extends ConsumerWidget {
-  const _RecentSearchRow({required this.query, this.isLast = false});
+class _RecentSearchPill extends ConsumerWidget {
+  const _RecentSearchPill({required this.query});
 
   final String query;
-  final bool isLast;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return Material(
       color: Colors.white,
+      borderRadius: BorderRadius.circular(999),
       child: InkWell(
+        borderRadius: BorderRadius.circular(999),
         onTap: () async {
           await ref.read(searchProvider.notifier).rerunRecent(query);
           FocusScope.of(context).unfocus();
         },
         child: Container(
-          height: 64,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          height: 42,
+          constraints: const BoxConstraints(maxWidth: 220),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
-            border: isLast
-                ? null
-                : const Border(
-                    bottom: BorderSide(color: Color(0xFFE8E8E8), width: 1)),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: _wmSearchBorder),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x05000000),
+                blurRadius: 4,
+                offset: Offset(0, 1),
+              ),
+            ],
           ),
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(Icons.history_rounded,
-                  size: 24, color: Color(0xFF6B7280)),
-              const SizedBox(width: 14),
-              Expanded(
+                  size: 18, color: Color(0xFF6B7280)),
+              const SizedBox(width: 8),
+              Flexible(
                 child: Text(
                   query,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                      fontSize: 14.6,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 13.2,
+                      fontWeight: FontWeight.w700,
                       color: Color(0xFF111111),
                       height: 1.1),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 4),
               IconButton(
                 onPressed: () =>
                     ref.read(searchProvider.notifier).removeRecentQuery(query),
-                splashRadius: 18,
+                splashRadius: 16,
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
                 icon: const Icon(Icons.close_rounded,
-                    size: 24, color: Color(0xFF6B7280)),
+                    size: 18, color: Color(0xFF6B7280)),
+                constraints: const BoxConstraints.tightFor(width: 22, height: 22),
                 tooltip: 'Delete',
               ),
             ],

@@ -542,14 +542,10 @@ class _MetaPillRow extends StatelessWidget {
 
     if (pills.isEmpty) return const SizedBox.shrink();
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (int i = 0; i < pills.length; i++) ...[
-          if (i > 0) const SizedBox(width: 6),
-          Flexible(child: pills[i]),
-        ],
-      ],
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: pills,
     );
   }
 }

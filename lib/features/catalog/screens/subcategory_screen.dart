@@ -299,7 +299,7 @@ class _SubcategoryScreenState extends ConsumerState<SubcategoryScreen> {
                                   crossAxisCount: 2,
                                   crossAxisSpacing: 14,
                                   mainAxisSpacing: 14,
-                                  childAspectRatio: 1.05,
+                                  childAspectRatio: 0.96,
                                 ),
                                 delegate: SliverChildBuilderDelegate(
                                   (context, i) {
@@ -582,7 +582,7 @@ class _TopPickCard extends StatelessWidget {
             const Spacer(),
             Text(
               name,
-              maxLines: 2,
+              maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontSize: 13,
@@ -680,7 +680,7 @@ class _SubcategoryCard extends StatelessWidget {
             const Spacer(),
             Text(
               name,
-              maxLines: 2,
+              maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontWeight: FontWeight.w900,
@@ -776,7 +776,7 @@ class _ShimmerGrid extends StatelessWidget {
         crossAxisCount: 2,
         crossAxisSpacing: 14,
         mainAxisSpacing: 14,
-        childAspectRatio: 1.05,
+        childAspectRatio: 0.96,
       ),
       delegate: SliverChildBuilderDelegate(
         (context, i) => const _ShimmerBox(),

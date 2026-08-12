@@ -99,4 +99,104 @@ class OrdersService {
       params: {'p_order_id': orderId},
     );
   }
+
+  Future<Map<String, int>> fetchMyRatingsForOrder(String orderId) async {
+    final user = supabase.auth.currentUser;
+    if (user == null || user.isAnonymous) {
+      return const <String, int>{};
+    }
+
+    final items = await fetchOrderItems(orderId);
+    if (items.isEmpty) return const <String, int>{};
+
+    final productIds = items
+        .map((item) => item.productId.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+    if (productIds.isEmpty) return const <String, int>{};
+
+    try {
+      final data = await supabase
+          .from('product_ratings')
+          .select('product_id,rating')
+          .eq('user_id', user.id)
+          .inFilter('product_id', productIds);
+
+      final out = <String, int>{};
+      for (final row in (data as List<dynamic>)) {
+        final map = Map<String, dynamic>.from(row as Map);
+        final productId = (map['product_id'] ?? '').toString().trim();
+        final rating = (map['rating'] as num?)?.toInt();
+        if (productId.isEmpty || rating == null) continue;
+        out[productId] = rating.clamp(1, 5);
+      }
+      return out;
+    } catch (_) {
+      return const <String, int>{};
+    }
+  }
+
+  Future<void> submitProductRating({
+    required String orderId,
+    required String productId,
+    required int rating,
+    String? review,
+  }) async {
+    final user = supabase.auth.currentUser;
+    if (user == null || user.isAnonymous) {
+      throw Exception('User not signed in');
+    }
+
+    final safeRating = rating.clamp(1, 5);
+    final safeReview = review?.trim();
+
+    try {
+      await supabase.rpc(
+        'submit_product_rating',
+        params: <String, dynamic>{
+          'p_order_id': orderId,
+          'p_product_id': productId,
+          'p_rating': safeRating,
+          'p_review': (safeReview == null || safeReview.isEmpty)
+              ? null
+              : safeReview,
+        },
+      );
+      return;
+    } catch (_) {
+      // Fallback for projects without RPC.
+    }
+
+    final payload = <String, dynamic>{
+      'user_id': user.id,
+      'order_id': orderId,
+      'product_id': productId,
+      'rating': safeRating,
+      'review': (safeReview == null || safeReview.isEmpty) ? null : safeReview,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+
+    try {
+      await supabase
+          .from('product_ratings')
+          .upsert(payload, onConflict: 'user_id,product_id');
+      return;
+    } catch (_) {
+      // Some schemas use "stars" instead of "rating".
+    }
+
+    final starsPayload = <String, dynamic>{
+      'user_id': user.id,
+      'order_id': orderId,
+      'product_id': productId,
+      'stars': safeRating,
+      'review': (safeReview == null || safeReview.isEmpty) ? null : safeReview,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+
+    await supabase
+        .from('product_ratings')
+        .upsert(starsPayload, onConflict: 'user_id,product_id');
+  }
 }

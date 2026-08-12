@@ -960,7 +960,7 @@ class _YouMayAlsoLikeSectionState
             ),
             SizedBox(height: 14),
             SizedBox(
-              height: 230,
+              height: 332,
               child: Center(
                 child: CircularProgressIndicator(
                   strokeWidth: 2.2,
@@ -1013,7 +1013,7 @@ class _YouMayAlsoLikeSectionState
           ),
           const SizedBox(height: 14),
           SizedBox(
-            height: 248,
+            height: 332,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: _items.length,

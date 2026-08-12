@@ -240,6 +240,10 @@ serve(async (req) => {
     );
 
     const body = await req.json();
+    const rawIdempotencyKey = String(body?.idempotency_key ?? "").trim();
+    const idempotencyKey = rawIdempotencyKey.length > 180
+      ? rawIdempotencyKey.slice(0, 180)
+      : rawIdempotencyKey;
     const cartItems = body?.cart_items as CartItemInput[] | undefined;
     const deliveryType = body?.delivery_type;
     const deliverySlot = String(body?.delivery_slot ?? "").trim();
@@ -388,28 +392,36 @@ serve(async (req) => {
       );
     }
 
-    const paymentIntent = await stripe.paymentIntents.create({
-      amount: total,
-      currency: "gbp",
-      customer: customerId ?? undefined,
-      automatic_payment_methods: { enabled: true },
-      setup_future_usage: customerId && saveCardForFuture ? "off_session" : undefined,
-      metadata: {
-        user_id: String(user.id),
-        delivery_type: String(deliveryType),
-        delivery_slot: deliverySlot,
-        promo_code: promoCode,
-        promo_code_id: String(summary.promo_code_id ?? ""),
-        promo_campaign_id: String(summary.promo_campaign_id ?? ""),
-        promo_discount_cents: String(promoDiscount),
-        promo_delivery_fee_waived_cents: String(promoDeliveryFeeWaived),
-        promo_bonus_points: String(promoBonusPoints),
-        reward_discount_cents: String(rewardDiscount),
-        points_to_redeem: String(pointsToRedeem),
-        substitution_preference: substitutionPreference || "no_substitutions",
-        substitution_notes: substitutionNotes,
+    const paymentIntent = await stripe.paymentIntents.create(
+      {
+        amount: total,
+        currency: "gbp",
+        customer: customerId ?? undefined,
+        automatic_payment_methods: { enabled: true },
+        setup_future_usage: customerId && saveCardForFuture
+          ? "off_session"
+          : undefined,
+        metadata: {
+          user_id: String(user.id),
+          delivery_type: String(deliveryType),
+          delivery_slot: deliverySlot,
+          promo_code: promoCode,
+          promo_code_id: String(summary.promo_code_id ?? ""),
+          promo_campaign_id: String(summary.promo_campaign_id ?? ""),
+          promo_discount_cents: String(promoDiscount),
+          promo_delivery_fee_waived_cents: String(promoDeliveryFeeWaived),
+          promo_bonus_points: String(promoBonusPoints),
+          reward_discount_cents: String(rewardDiscount),
+          points_to_redeem: String(pointsToRedeem),
+          substitution_preference: substitutionPreference || "no_substitutions",
+          substitution_notes: substitutionNotes,
+          checkout_request_key: idempotencyKey,
+        },
       },
-    });
+      idempotencyKey
+        ? { idempotencyKey: `checkout_pi_${String(user.id)}_${idempotencyKey}` }
+        : undefined,
+    );
 
     return new Response(
       JSON.stringify({

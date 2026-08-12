@@ -43,13 +43,16 @@ class OrderDetailScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final orderAsync = ref.watch(orderDetailProvider(orderId));
     final itemsAsync = ref.watch(orderItemsProvider(orderId));
+    final ratingsAsync = ref.watch(orderItemRatingsProvider(orderId));
 
     Future<void> refresh() async {
       ref.invalidate(orderDetailProvider(orderId));
       ref.invalidate(orderItemsProvider(orderId));
+      ref.invalidate(orderItemRatingsProvider(orderId));
       await Future.wait([
         ref.read(orderDetailProvider(orderId).future),
         ref.read(orderItemsProvider(orderId).future),
+        ref.read(orderItemRatingsProvider(orderId).future),
       ]);
     }
 
@@ -144,6 +147,57 @@ class OrderDetailScreen extends ConsumerWidget {
       }
     }
 
+    bool canRateOrderItems(OrderDetailModel order) {
+      final status = order.customerDisplayStatus.trim().toLowerCase();
+      return status == 'delivered' || status == 'collected';
+    }
+
+    Future<void> rateOrderItem(
+      OrderDetailModel order,
+      OrderItemModel item,
+      int? currentRating,
+    ) async {
+      final draft = await showModalBottomSheet<_RatingDraft>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (_) => _RateProductSheet(
+          item: item,
+          initialRating: currentRating,
+        ),
+      );
+
+      if (draft == null) return;
+
+      try {
+        await ref.read(ordersServiceProvider).submitProductRating(
+              orderId: order.id,
+              productId: item.productId,
+              rating: draft.rating,
+              review: draft.review,
+            );
+
+        ref.invalidate(orderItemRatingsProvider(orderId));
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              currentRating == null
+                  ? 'Thanks for rating ${item.productName}.'
+                  : 'Your rating for ${item.productName} was updated.',
+            ),
+          ),
+        );
+      } catch (e) {
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not save rating right now: $e'),
+          ),
+        );
+      }
+    }
+
     return Scaffold(
       backgroundColor: _wmOrderBg,
       body: SafeArea(
@@ -186,6 +240,13 @@ class OrderDetailScreen extends ConsumerWidget {
                       ),
                     ),
                     data: (items) {
+                      final ratingByProductId =
+                          ratingsAsync.maybeWhen<Map<String, int>>(
+                        data: (value) => value,
+                        orElse: () => const <String, int>{},
+                      );
+                      final canRateItems = canRateOrderItems(order);
+
                       return RefreshIndicator(
                         color: _wmOrderPrimary,
                         onRefresh: refresh,
@@ -205,7 +266,13 @@ class OrderDetailScreen extends ConsumerWidget {
                               const SizedBox(height: 14),
                               _DeliveryInfoCard(order: order),
                               const SizedBox(height: 14),
-                              _OrderItemsCard(items: items),
+                              _OrderItemsCard(
+                                items: items,
+                                canRateItems: canRateItems,
+                                ratingByProductId: ratingByProductId,
+                                onRateTap: (item, currentRating) =>
+                                    rateOrderItem(order, item, currentRating),
+                              ),
                               const SizedBox(height: 14),
                               _OrderPricingCard(order: order),
                               if (order.canCustomerCancel) ...[
@@ -952,9 +1019,15 @@ class _InfoRow extends StatelessWidget {
 
 class _OrderItemsCard extends StatelessWidget {
   final List<OrderItemModel> items;
+  final bool canRateItems;
+  final Map<String, int> ratingByProductId;
+  final void Function(OrderItemModel item, int? currentRating)? onRateTap;
 
   const _OrderItemsCard({
     required this.items,
+    this.canRateItems = false,
+    this.ratingByProductId = const <String, int>{},
+    this.onRateTap,
   });
 
   @override
@@ -1012,7 +1085,12 @@ class _OrderItemsCard extends StatelessWidget {
               separatorBuilder: (_, __) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
                 final item = items[index];
-                return _OrderItemTile(item: item);
+                return _OrderItemTile(
+                  item: item,
+                  canRate: canRateItems,
+                  currentRating: ratingByProductId[item.productId],
+                  onRateTap: onRateTap,
+                );
               },
             ),
         ],
@@ -1023,9 +1101,15 @@ class _OrderItemsCard extends StatelessWidget {
 
 class _OrderItemTile extends StatelessWidget {
   final OrderItemModel item;
+  final bool canRate;
+  final int? currentRating;
+  final void Function(OrderItemModel item, int? currentRating)? onRateTap;
 
   const _OrderItemTile({
     required this.item,
+    this.canRate = false,
+    this.currentRating,
+    this.onRateTap,
   });
 
   @override
@@ -1101,6 +1185,61 @@ class _OrderItemTile extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (canRate && onRateTap != null) ...[
+                  const SizedBox(height: 8),
+                  InkWell(
+                    onTap: () => onRateTap!(item, currentRating),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: currentRating == null
+                            ? const Color(0xFFFFFBEB)
+                            : const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: currentRating == null
+                              ? const Color(0xFFFDE68A)
+                              : const Color(0xFFBFDBFE),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            currentRating == null
+                                ? Icons.star_border_rounded
+                                : Icons.star_rounded,
+                            size: 15,
+                            color: currentRating == null
+                                ? const Color(0xFFB45309)
+                                : const Color(0xFF1D4ED8),
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              currentRating == null
+                                  ? 'Be the first to rate'
+                                  : 'Your rating: $currentRating★ (edit)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: currentRating == null
+                                    ? const Color(0xFFB45309)
+                                    : const Color(0xFF1D4ED8),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1566,6 +1705,168 @@ class _ErrorView extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _RatingDraft {
+  final int rating;
+  final String? review;
+
+  const _RatingDraft({
+    required this.rating,
+    this.review,
+  });
+}
+
+class _RateProductSheet extends StatefulWidget {
+  final OrderItemModel item;
+  final int? initialRating;
+
+  const _RateProductSheet({
+    required this.item,
+    required this.initialRating,
+  });
+
+  @override
+  State<_RateProductSheet> createState() => _RateProductSheetState();
+}
+
+class _RateProductSheetState extends State<_RateProductSheet> {
+  late int _rating;
+  late final TextEditingController _reviewController;
+
+  @override
+  void initState() {
+    super.initState();
+    _rating = widget.initialRating?.clamp(1, 5) ?? 5;
+    _reviewController = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _reviewController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Rate this product',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
+                          color: _wmOrderTextStrong,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+                Text(
+                  widget.item.productName,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: _wmOrderTextSoft,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 6,
+                  children: List<Widget>.generate(5, (index) {
+                    final star = index + 1;
+                    final selected = star <= _rating;
+                    return IconButton(
+                      onPressed: () => setState(() => _rating = star),
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 32,
+                      color:
+                          selected ? const Color(0xFFF59E0B) : _wmOrderTextMuted,
+                      icon: Icon(
+                        selected ? Icons.star_rounded : Icons.star_border_rounded,
+                      ),
+                    );
+                  }),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _reviewController,
+                  maxLines: 3,
+                  maxLength: 250,
+                  decoration: InputDecoration(
+                    hintText: 'Optional feedback (taste, quality, packing)',
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: _wmOrderBorder),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: _wmOrderPrimary),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () {
+                      final review = _reviewController.text.trim();
+                      Navigator.of(context).pop(
+                        _RatingDraft(
+                          rating: _rating,
+                          review: review.isEmpty ? null : review,
+                        ),
+                      );
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _wmOrderPrimary,
+                      minimumSize: const Size.fromHeight(48),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: Text(
+                      widget.initialRating == null
+                          ? 'Submit Rating'
+                          : 'Update Rating',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

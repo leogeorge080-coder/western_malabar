@@ -1,15 +1,29 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:western_malabar/features/auth/providers/auth_provider.dart';
-import 'package:western_malabar/shared/theme/theme.dart';
-
+import 'package:western_malabar/features/auth/services/auth_service.dart';
+import 'package:western_malabar/features/profile/providers/profile_provider.dart';
 enum _AuthMode {
   signIn,
   signUp,
 }
 
 class CheckoutLoginGateSheet extends ConsumerStatefulWidget {
-  const CheckoutLoginGateSheet({super.key});
+  const CheckoutLoginGateSheet({
+    super.key,
+    this.title = 'Continue to Checkout',
+    this.subtitle =
+        'Sign in once to save addresses, track orders, and checkout faster next time.',
+    this.showTopHandle = true,
+    this.showDismissAction = true,
+    this.includeTopSafeArea = true,
+  });
+
+  final String title;
+  final String subtitle;
+  final bool showTopHandle;
+  final bool showDismissAction;
+  final bool includeTopSafeArea;
 
   @override
   ConsumerState<CheckoutLoginGateSheet> createState() =>
@@ -20,20 +34,34 @@ class _CheckoutLoginGateSheetState
     extends ConsumerState<CheckoutLoginGateSheet> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _phoneController = TextEditingController();
+  final _otpController = TextEditingController();
+  final _nameController = TextEditingController();
   final _emailFocus = FocusNode();
   final _passwordFocus = FocusNode();
+  final _phoneFocus = FocusNode();
+  final _otpFocus = FocusNode();
   final _formKey = GlobalKey<FormState>();
 
   bool _loading = false;
   bool _obscurePassword = true;
+  bool _otpSent = false;
   _AuthMode _mode = _AuthMode.signIn;
+
+  bool get _hasPhoneInput => _phoneController.text.trim().isNotEmpty;
+  bool get _hasOtpInput => _otpController.text.trim().length >= 4;
 
   @override
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
+    _phoneController.dispose();
+    _otpController.dispose();
+    _nameController.dispose();
     _emailFocus.dispose();
     _passwordFocus.dispose();
+    _phoneFocus.dispose();
+    _otpFocus.dispose();
     super.dispose();
   }
 
@@ -57,6 +85,143 @@ class _CheckoutLoginGateSheetState
         setState(() => _loading = false);
       }
     }
+  }
+
+  Future<void> _sendPhoneOtp() async {
+    if (_loading) return;
+
+    try {
+      setState(() => _loading = true);
+      await ref.read(authServiceProvider).sendPhoneOtp(
+            phone: _phoneController.text,
+          );
+
+      if (!mounted) return;
+      setState(() => _otpSent = true);
+      _otpFocus.requestFocus();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('OTP sent to your phone')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Phone sign-in failed: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+    }
+  }
+
+  Future<void> _verifyPhoneOtp() async {
+    if (_loading) return;
+
+    try {
+      setState(() => _loading = true);
+      await ref.read(authServiceProvider).verifyPhoneOtp(
+            phone: _phoneController.text,
+            token: _otpController.text,
+          );
+
+      final authService = ref.read(authServiceProvider);
+      final needsName = await authService.needsProfileNameCompletion();
+
+      if (!mounted) return;
+
+      if (needsName) {
+        final didSaveName = await _collectProfileName(authService);
+        if (!mounted || didSaveName != true) {
+          return;
+        }
+      }
+
+      ref.invalidate(profileProvider);
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('OTP verification failed: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+    }
+  }
+
+  Future<bool?> _collectProfileName(AuthService authService) async {
+    _nameController.clear();
+
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        bool saving = false;
+
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            Future<void> submit() async {
+              final fullName = _nameController.text.trim();
+              if (fullName.isEmpty) {
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  const SnackBar(content: Text('Enter your full name')),
+                );
+                return;
+              }
+
+              setDialogState(() => saving = true);
+              try {
+                await authService.updateProfileName(fullName: fullName);
+                if (!mounted) return;
+                ref.invalidate(profileProvider);
+                Navigator.of(dialogContext).pop(true);
+              } catch (e) {
+                if (!mounted) return;
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  SnackBar(content: Text('Could not save your name: $e')),
+                );
+                setDialogState(() => saving = false);
+              }
+            }
+
+            return AlertDialog(
+              title: const Text('Finish your profile'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Enter your name so your account looks correct across orders and rewards.',
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: _nameController,
+                    textCapitalization: TextCapitalization.words,
+                    autofocus: true,
+                    enabled: !saving,
+                    onSubmitted: (_) => submit(),
+                    decoration: InputDecoration(
+                      labelText: 'Full name',
+                      hintText: 'e.g. Leo George',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                FilledButton(
+                  onPressed: saving ? null : submit,
+                  child: Text(saving ? 'Saving...' : 'Continue'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
   }
 
   Future<void> _submitEmailAuth() async {
@@ -157,31 +322,56 @@ class _CheckoutLoginGateSheetState
   @override
   Widget build(BuildContext context) {
     final isSignIn = _mode == _AuthMode.signIn;
-
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          12,
-          20,
-          24 + MediaQuery.of(context).viewInsets.bottom,
+    final baseTheme = Theme.of(context);
+    final authTheme = baseTheme.copyWith(
+      inputDecorationTheme: baseTheme.inputDecorationTheme.copyWith(
+        labelStyle: const TextStyle(
+          color: Colors.black54,
+          fontWeight: FontWeight.w600,
         ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 42,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.black12,
-                  borderRadius: BorderRadius.circular(999),
+        floatingLabelStyle: const TextStyle(
+          color: Colors.black54,
+          fontWeight: FontWeight.w700,
+        ),
+        prefixIconColor: Colors.black54,
+        suffixIconColor: Colors.black54,
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: Colors.black87,
+          textStyle: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+      ),
+    );
+
+    return Theme(
+      data: authTheme,
+      child: SafeArea(
+        top: widget.includeTopSafeArea,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            widget.showTopHandle ? 12 : 20,
+            20,
+            24 + MediaQuery.of(context).viewInsets.bottom,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+              if (widget.showTopHandle) ...[
+                Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.black12,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 18),
-              const Text(
-                'Continue to Checkout',
+                const SizedBox(height: 18),
+              ],
+              Text(
+                widget.title,
                 style: TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w900,
@@ -189,10 +379,10 @@ class _CheckoutLoginGateSheetState
                 ),
               ),
               const SizedBox(height: 8),
-              const Text(
-                'Sign in once to save addresses, track orders, and checkout faster next time.',
+              Text(
+                widget.subtitle,
                 textAlign: TextAlign.center,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 14,
                   height: 1.4,
                   color: Colors.black54,
@@ -200,6 +390,171 @@ class _CheckoutLoginGateSheetState
                 ),
               ),
               const SizedBox(height: 20),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.sms_outlined,
+                          color: Colors.black87,
+                        ),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Continue with Phone',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w900,
+                              color: Colors.black87,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Uber-style login. Use your mobile number and a one-time code.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.35,
+                        color: Colors.black54,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _phoneController,
+                      focusNode: _phoneFocus,
+                      keyboardType: TextInputType.phone,
+                      onChanged: (_) => setState(() {}),
+                      textInputAction:
+                          _otpSent ? TextInputAction.next : TextInputAction.done,
+                      onSubmitted: (_) =>
+                          _otpSent ? _otpFocus.requestFocus() : _sendPhoneOtp(),
+                      decoration: InputDecoration(
+                        labelText: 'Mobile number',
+                        hintText: 'e.g. 07700 900123',
+                        prefixIcon: const Icon(
+                          Icons.phone_outlined,
+                          color: Colors.black54,
+                        ),
+                        filled: true,
+                        fillColor: Colors.white,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                    if (_otpSent) ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _otpController,
+                        focusNode: _otpFocus,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() {}),
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _verifyPhoneOtp(),
+                        decoration: InputDecoration(
+                          labelText: 'OTP code',
+                          hintText: 'Enter the SMS code',
+                          prefixIcon: const Icon(
+                            Icons.password_outlined,
+                            color: Colors.black54,
+                          ),
+                          filled: true,
+                          fillColor: Colors.white,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Enter the 6-digit SMS code after it arrives.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.black54,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                            child: OutlinedButton(
+                            onPressed: _loading
+                                ? null
+                                : (_otpSent && _hasPhoneInput
+                                      ? _sendPhoneOtp
+                                      : null),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(50),
+                              side: const BorderSide(color: Color(0xFFD8DEE8)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                            child: const Text(
+                              'Resend OTP',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: Colors.black87,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: _loading
+                                ? null
+                                : (_otpSent
+                                      ? (_hasOtpInput ? _verifyPhoneOtp : null)
+                                      : (_hasPhoneInput ? _sendPhoneOtp : null)),
+                            icon: _loading
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : Icon(
+                                    _otpSent
+                                        ? Icons.verified_user_outlined
+                                        : Icons.send_to_mobile_outlined,
+                                  ),
+                            label: Text(
+                              _otpSent ? 'Verify OTP' : 'Send OTP',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.black87,
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size.fromHeight(50),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
@@ -216,7 +571,7 @@ class _CheckoutLoginGateSheetState
                     style: TextStyle(fontWeight: FontWeight.w800),
                   ),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: WMTheme.royalPurple,
+                    backgroundColor: Colors.black87,
                     foregroundColor: Colors.white,
                     minimumSize: const Size.fromHeight(54),
                     shape: RoundedRectangleBorder(
@@ -246,9 +601,9 @@ class _CheckoutLoginGateSheetState
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF9F7FC),
+                  color: const Color(0xFFFAFAFA),
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFE8E0F2)),
+                  border: Border.all(color: const Color(0xFFE5E7EB)),
                 ),
                 child: Column(
                   children: [
@@ -380,12 +735,14 @@ class _CheckoutLoginGateSheetState
                 ),
               ),
               const SizedBox(height: 10),
-              TextButton(
-                onPressed:
-                    _loading ? null : () => Navigator.of(context).pop(false),
-                child: const Text('Not now'),
-              ),
-            ],
+                if (widget.showDismissAction)
+                  TextButton(
+                    onPressed:
+                        _loading ? null : () => Navigator.of(context).pop(false),
+                    child: const Text('Not now'),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -407,7 +764,7 @@ class _ModeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: selected ? WMTheme.royalPurple : Colors.white,
+      color: selected ? Colors.black87 : Colors.white,
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         onTap: onTap,
@@ -418,7 +775,7 @@ class _ModeButton extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: selected ? WMTheme.royalPurple : const Color(0xFFE1D8EE),
+              color: selected ? Colors.black87 : const Color(0xFFE5E7EB),
             ),
           ),
           child: Text(

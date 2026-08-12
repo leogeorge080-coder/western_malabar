@@ -206,6 +206,8 @@ class HomeScreen extends ConsumerStatefulWidget {
 class HomeScreenState extends ConsumerState<HomeScreen> {
   late final ScrollController _c;
   late Future<_HomeRailBundle> _homeFuture;
+  _HomeRailBundle? _lastLoadedBundle;
+  bool _isRefreshingHome = false;
   final _productSvc = ProductService();
   static const _searchHint = 'Search products';
 
@@ -257,48 +259,55 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     return filtered.map(_mapDtoToProduct).toList();
   }
 
-  void _reloadHome() => _homeFuture = _loadHomeBundle();
+  void _reloadHome({bool useCache = true}) =>
+      _homeFuture = _loadHomeBundle(useCache: useCache);
 
-  Future<_HomeRailBundle> _loadHomeBundle() async {
+  Future<_HomeRailBundle> _loadHomeBundle({bool useCache = true}) async {
     final results = await Future.wait<dynamic>([
       _productSvc.fetchBuyItAgain(limit: 12),
-      _productSvc.fetchWeeklyEssentials(limit: 12),
-      _productSvc.fetchWeeklyDeals(limit: 12),
-      _productSvc.fetchPopularThisWeek(limit: 12),
-      _productSvc.fetchFrozenFavourites(limit: 12),
-      _productSvc.fetchNewInStore(limit: 12),
+      _productSvc.fetchHomeRailsBundle(limit: 12, useCache: useCache),
       CategoryService.fetchHomeCategories(limit: 12),
     ]);
 
     final buyAgainRows = results[0] as List<WmProductDto>;
-    final essentialsRows = results[1] as List<WmProductDto>;
-    final dealsRows = results[2] as List<WmProductDto>;
-    final popularRows = results[3] as List<WmProductDto>;
-    final frozenRows = results[4] as List<WmProductDto>;
-    final newRows = results[5] as List<WmProductDto>;
-    final categories = results[6] as List<CategoryModel>;
+    final railsBundle = results[1] as WmHomeRailsBundle;
+    final categories = results[2] as List<CategoryModel>;
 
     final priorityExcluded = <String>{};
     final buyItAgain =
         _uniqueRailProducts(buyAgainRows, priorityExcluded, minItemsToShow: 3);
     final weeklyEssentials = _uniqueRailProducts(
-        essentialsRows, priorityExcluded,
-        minItemsToShow: 1);
+      railsBundle.weeklyEssentials,
+      priorityExcluded,
+      minItemsToShow: 1,
+    );
 
     return _HomeRailBundle(
       buyItAgain: buyItAgain,
       weeklyEssentials: weeklyEssentials,
-      weeklyDeals: _softRail(dealsRows),
-      newInStore: _softRail(newRows),
-      popularThisWeek: _softRail(popularRows),
-      frozenFavourites: _softRail(frozenRows),
+      weeklyDeals: _softRail(railsBundle.weeklyDeals),
+      newInStore: _softRail(railsBundle.newInStore),
+      popularThisWeek: _softRail(railsBundle.popularThisWeek),
+      frozenFavourites: _softRail(railsBundle.frozenFavourites),
       categories: categories,
     );
   }
 
   Future<void> _refresh() async {
-    setState(_reloadHome);
-    await _homeFuture;
+    if (_isRefreshingHome) return;
+    setState(() {
+      _isRefreshingHome = true;
+      _reloadHome(useCache: false);
+    });
+    try {
+      await _homeFuture;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isRefreshingHome = false;
+        });
+      }
+    }
   }
 
   Future<void> _scrollToSection(GlobalKey key) async {
@@ -519,9 +528,12 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
                     builder: (context, snap) {
                       final waiting =
                           snap.connectionState == ConnectionState.waiting;
-                      final data = snap.data;
+                      if (snap.hasData) {
+                        _lastLoadedBundle = snap.data;
+                      }
+                      final bundle = snap.data ?? _lastLoadedBundle;
 
-                      if (waiting && data == null) {
+                      if (waiting && bundle == null) {
                         return AnimatedSwitcher(
                           duration: const Duration(milliseconds: 260),
                           child: Column(
@@ -547,12 +559,14 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
                         );
                       }
 
-                      if (snap.hasError || data == null) {
+                      if (snap.hasError && bundle == null) {
                         return Padding(
                           padding: const EdgeInsets.fromLTRB(16, 18, 16, 116),
                           child: _HomeLoadError(
                             onRetry: () {
-                              setState(_reloadHome);
+                              setState(() {
+                                _reloadHome(useCache: false);
+                              });
                             },
                             onSearch: () {
                               _openSearch();
@@ -560,7 +574,9 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                         );
                       }
-                      final bundle = data;
+                      if (bundle == null) {
+                        return const SizedBox.shrink();
+                      }
                       final buyAgainIds =
                           bundle.buyItAgain.map((e) => e.id).toSet();
                       final cartProductIds =
@@ -584,6 +600,12 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
                         child: Column(
                           key: const ValueKey('home_loaded'),
                           children: [
+                            if (_isRefreshingHome || (waiting && snap.hasError == false))
+                              const LinearProgressIndicator(
+                                minHeight: 2.2,
+                                color: _wmPrimary,
+                                backgroundColor: Color(0xFFE5E7EB),
+                              ),
                             if (cartCount > 0)
                               Padding(
                                 padding:

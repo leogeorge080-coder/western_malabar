@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -82,9 +83,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   final StripePaymentService _stripePaymentService =
       const StripePaymentService();
   final AddressService _addressService = AddressService();
+  final Random _orderRequestRandom = Random();
 
   StreamSubscription<AuthState>? _authStateSub;
   String? _lastUserId;
+  String? _activeOrderRequestKey;
+  String? _activeOrderFingerprint;
 
   bool _showManualAddressForm = false;
   String? _autoAppliedAddressId;
@@ -719,6 +723,55 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     return (manualAddress ?? checkout.address).isValid;
   }
 
+  String _buildOrderRequestFingerprint({
+    required CheckoutState checkout,
+    required List<CartItem> cartItems,
+    required CheckoutAddress address,
+    String? addressId,
+    required String checkoutEmail,
+  }) {
+    final sortedItems = [...cartItems]
+      ..sort((a, b) => a.product.id.compareTo(b.product.id));
+    final itemPart = sortedItems
+        .map((item) => '${item.product.id}:${item.qty}')
+        .join('|');
+    return [
+      checkout.deliveryType,
+      checkout.deliverySlot,
+      checkout.paymentMethod,
+      checkout.useRewards ? '1' : '0',
+      checkout.promoCode.trim().toUpperCase(),
+      checkout.substitutionPreference.trim(),
+      checkout.substitutionNotes.trim(),
+      addressId?.trim() ?? '',
+      address.fullName.trim(),
+      address.phone.trim(),
+      address.postcode.trim().toUpperCase(),
+      address.addressLine1.trim(),
+      address.addressLine2.trim(),
+      address.city.trim(),
+      checkoutEmail.trim().toLowerCase(),
+      itemPart,
+    ].join('~');
+  }
+
+  String _resolveOrderRequestKey(String fingerprint) {
+    if (_activeOrderRequestKey != null && _activeOrderFingerprint == fingerprint) {
+      return _activeOrderRequestKey!;
+    }
+    final now = DateTime.now().microsecondsSinceEpoch;
+    final randomPart = _orderRequestRandom.nextInt(1 << 32).toRadixString(16);
+    final key = 'ord_${now}_$randomPart';
+    _activeOrderRequestKey = key;
+    _activeOrderFingerprint = fingerprint;
+    return key;
+  }
+
+  void _resetOrderRequestKey() {
+    _activeOrderRequestKey = null;
+    _activeOrderFingerprint = null;
+  }
+
   Future<void> _onPlaceOrder() async {
     final current = ref.read(checkoutProvider);
     if (current.isPlacingOrder) return;
@@ -794,6 +847,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     try {
       checkoutNotifier.setPlacingOrder(true);
 
+      final orderRequestFingerprint = _buildOrderRequestFingerprint(
+        checkout: checkout,
+        cartItems: cartItems,
+        address: effectiveAddress,
+        addressId: selectedSavedAddress?.id,
+        checkoutEmail: checkoutEmail,
+      );
+      final orderRequestKey = _resolveOrderRequestKey(orderRequestFingerprint);
+
       await ensureSupabaseUser();
       await _refreshBackendSummary();
       final refreshedCheckout = ref.read(checkoutProvider);
@@ -807,6 +869,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       if (checkout.paymentMethod == 'card' && confirmedTotalCents > 0) {
         final paymentResult =
             await _stripePaymentService.createCheckoutPaymentIntent(
+          idempotencyKey: orderRequestKey,
           address: effectiveAddress,
           addressId: selectedSavedAddress?.id,
           deliveryType: checkout.deliveryType,
@@ -825,6 +888,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         final placedOrder =
             await ref.read(checkoutServiceProvider).placeOrderAfterPayment(
                   paymentIntentId: paymentResult.paymentIntentId,
+                  idempotencyKey: orderRequestKey,
                   address: effectiveAddress,
                   checkoutEmail: checkoutEmail,
                   addressId: selectedSavedAddress?.id,
@@ -861,6 +925,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
         ref.read(cartProvider.notifier).clear();
         ref.invalidate(adminOrdersProvider);
+        _resetOrderRequestKey();
 
         if (!mounted) return;
 
@@ -892,6 +957,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             cartItems: cartItems,
             paymentStatus: paymentStatus,
             stripePaymentIntentId: null,
+            idempotencyKey: orderRequestKey,
           );
 
       try {
@@ -917,6 +983,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
       ref.read(cartProvider.notifier).clear();
       ref.invalidate(adminOrdersProvider);
+      _resetOrderRequestKey();
 
       if (!mounted) return;
 
@@ -933,7 +1000,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
       final message = e.error.localizedMessage ?? 'Payment cancelled';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(message)),
+        SnackBar(
+          content: Text(
+            '$message. You can retry safely. Duplicate orders are prevented.',
+          ),
+        ),
       );
     } catch (e, st) {
       if (kDebugMode) {
@@ -941,14 +1012,17 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         debugPrint('$st');
       }
       final friendlyMessage = friendlyCheckoutError(e);
+      final safeRetryMessage = checkout.paymentMethod == 'card'
+          ? '$friendlyMessage You can retry Place Order safely.'
+          : friendlyMessage;
       ref
           .read(checkoutProvider.notifier)
-          .setBackendSummaryError(friendlyMessage);
+          .setBackendSummaryError(safeRetryMessage);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            friendlyMessage,
+            safeRetryMessage,
           ),
         ),
       );

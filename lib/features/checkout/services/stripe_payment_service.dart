@@ -37,6 +37,7 @@ class StripePaymentService {
   const StripePaymentService();
 
   Future<StripePaymentResult> createCheckoutPaymentIntent({
+    required String idempotencyKey,
     required CheckoutAddress address,
     String? addressId,
     required String deliveryType,
@@ -86,6 +87,7 @@ class StripePaymentService {
         'Authorization': 'Bearer $accessToken',
       },
       body: jsonEncode({
+        'idempotency_key': idempotencyKey,
         'address': {
           'full_name': address.fullName,
           'phone': address.phone,

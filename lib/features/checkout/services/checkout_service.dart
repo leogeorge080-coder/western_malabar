@@ -43,6 +43,7 @@ class CheckoutService {
     String? promoCode,
     String? paymentStatus,
     String? stripePaymentIntentId,
+    String? idempotencyKey,
     double? latitude,
     double? longitude,
   }) async {
@@ -82,22 +83,13 @@ class CheckoutService {
         'substitution_notes': substitutionNotes.trim(),
       };
 
-      _logDebug('CHECKOUT USER ID: ${supabase.auth.currentUser?.id}');
       _logDebug(
-        'CHECKOUT SESSION EXISTS: ${supabase.auth.currentSession != null}',
+        'Checkout placeOrder: paymentMethod=$paymentMethod, '
+        'paymentStatus=$effectivePaymentStatus, cartItems=${cartPayload.length}',
       );
-      _logDebug('paymentMethod=$paymentMethod');
-      _logDebug('paymentStatus=$effectivePaymentStatus');
-      _logDebug('stripePaymentIntentId=$stripePaymentIntentId');
-      _logDebug('latitude=$latitude');
-      _logDebug('longitude=$longitude');
-      _logDebug('incoming addressId=$addressId');
-      _logDebug('safeAddressId=$safeAddressId');
-      _logDebug('useRewards=$useRewards');
-      _logDebug('cartItems=${cartPayload.length}');
 
       final raw = await supabase.rpc<dynamic>(
-        'place_order_v2_atomic',
+        'place_order_v2_idempotent',
         params: {
           'p_address': addressPayload,
           'p_address_id': safeAddressId,
@@ -108,13 +100,16 @@ class CheckoutService {
           'p_stripe_payment_intent_id': stripePaymentIntentId,
           'p_use_rewards': useRewards,
           'p_cart_items': cartPayload,
+          'p_idempotency_key': idempotencyKey?.trim().isEmpty ?? true
+              ? null
+              : idempotencyKey?.trim(),
           'p_promo_code':
               promoCode?.trim().isEmpty ?? true ? null : promoCode?.trim(),
         },
       );
 
       if (raw == null || raw is! Map) {
-        throw Exception('Invalid response from place_order_atomic');
+        throw Exception('Invalid response from place_order_v2_idempotent');
       }
 
       final result = Map<String, dynamic>.from(raw as Map);
@@ -127,12 +122,9 @@ class CheckoutService {
         throw Exception('Incomplete order response from backend');
       }
 
-      _logDebug('ATOMIC ORDER SUCCESS orderId=$orderId');
-      _logDebug('ATOMIC ORDER SUCCESS orderNumber=$orderNumber');
+      _logDebug('Checkout placeOrder: success');
       _logDebug(
-        'reward_discount_cents=${result['reward_discount_cents']} '
-        'points_redeemed=${result['points_redeemed']} '
-        'total_cents=${result['total_cents']}',
+        'Checkout totals updated for order response.',
       );
 
       return PlacedOrderResult(
@@ -149,6 +141,7 @@ class CheckoutService {
 
   Future<PlacedOrderResult> placeOrderAfterPayment({
     required String paymentIntentId,
+    required String idempotencyKey,
     required CheckoutAddress address,
     required String checkoutEmail,
     String? addressId,
@@ -213,6 +206,7 @@ class CheckoutService {
         },
         body: jsonEncode({
           'payment_intent_id': paymentIntentId,
+          'idempotency_key': idempotencyKey,
           'address': addressPayload,
           'address_id': safeAddressId,
           'delivery_type': deliveryType,
@@ -248,12 +242,9 @@ class CheckoutService {
         throw Exception('Incomplete order response from backend');
       }
 
-      _logDebug('PLACE ORDER AFTER PAYMENT SUCCESS orderId=$orderId');
-      _logDebug('PLACE ORDER AFTER PAYMENT SUCCESS orderNumber=$orderNumber');
+      _logDebug('Checkout placeOrderAfterPayment: success');
       _logDebug(
-        'reward_discount_cents=${result['reward_discount_cents']} '
-        'points_redeemed=${result['points_redeemed']} '
-        'total_cents=${result['total_cents']}',
+        'Checkout totals updated for post-payment order response.',
       );
 
       return PlacedOrderResult(
@@ -334,7 +325,7 @@ class CheckoutService {
 
     if (existing == null) {
       _logDebug(
-        'Address id $trimmed not found in addresses for user $userId. Falling back to null.',
+        'Address id not found for current user. Falling back to null.',
       );
       return null;
     }

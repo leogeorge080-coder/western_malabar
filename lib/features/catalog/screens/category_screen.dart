@@ -642,7 +642,7 @@ class _AisleStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 114,
+      height: 140,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
@@ -703,7 +703,7 @@ class _AisleMiniCard extends StatelessWidget {
             const Spacer(),
             Text(
               name,
-              maxLines: 2,
+              maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontSize: 13,
@@ -796,7 +796,7 @@ class _CategoryCard extends StatelessWidget {
             const Spacer(),
             Text(
               name,
-              maxLines: 2,
+              maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontWeight: FontWeight.w900,

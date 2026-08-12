@@ -17,6 +17,20 @@ type CheckoutSummary = {
   total_cents?: number | null;
 };
 
+type ExistingOrderRow = {
+  id?: string | null;
+  order_number?: string | null;
+  qr_code_value?: string | null;
+  subtotal_cents?: number | null;
+  delivery_fee_cents?: number | null;
+  promo_discount_cents?: number | null;
+  promo_delivery_fee_waived_cents?: number | null;
+  promo_bonus_points?: number | null;
+  reward_discount_cents?: number | null;
+  points_redeemed?: number | null;
+  total_cents?: number | null;
+};
+
 const stripeSecretKey = Deno.env.get("STRIPE_SECRET_KEY");
 if (!stripeSecretKey) {
   throw new Error("Missing STRIPE_SECRET_KEY");
@@ -128,7 +142,9 @@ async function placeOrder(
   authHeader: string,
   payload: Record<string, unknown>,
 ) {
-  const res = await fetch(`${supabaseUrl}/rest/v1/rpc/place_order_v2_atomic`, {
+  const res = await fetch(
+    `${supabaseUrl}/rest/v1/rpc/place_order_v2_idempotent`,
+    {
     method: "POST",
     headers: {
       Authorization: authHeader,
@@ -136,14 +152,63 @@ async function placeOrder(
       "Content-Type": "application/json",
     },
     body: JSON.stringify(payload),
-  });
+  },
+  );
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`place_order_v2_atomic failed: ${text}`);
+    throw new Error(`place_order_v2_idempotent failed: ${text}`);
   }
 
   return await res.json();
+}
+
+function toOrderResult(existing: ExistingOrderRow) {
+  return {
+    order_id: String(existing.id ?? ""),
+    order_number: String(existing.order_number ?? ""),
+    qr_code_value: String(existing.qr_code_value ?? ""),
+    subtotal_cents: Number(existing.subtotal_cents ?? 0),
+    delivery_fee_cents: Number(existing.delivery_fee_cents ?? 0),
+    promo_discount_cents: Number(existing.promo_discount_cents ?? 0),
+    promo_delivery_fee_waived_cents: Number(
+      existing.promo_delivery_fee_waived_cents ?? 0,
+    ),
+    promo_bonus_points: Number(existing.promo_bonus_points ?? 0),
+    reward_discount_cents: Number(existing.reward_discount_cents ?? 0),
+    points_redeemed: Number(existing.points_redeemed ?? 0),
+    total_cents: Number(existing.total_cents ?? 0),
+  };
+}
+
+async function findExistingOrderByPaymentIntent(
+  supabaseUrl: string,
+  supabaseAnonKey: string,
+  authHeader: string,
+  userId: string,
+  paymentIntentId: string,
+): Promise<ExistingOrderRow | null> {
+  const query =
+    `${supabaseUrl}/rest/v1/orders` +
+    `?select=id,order_number,qr_code_value,subtotal_cents,delivery_fee_cents,promo_discount_cents,promo_delivery_fee_waived_cents,promo_bonus_points,reward_discount_cents,points_redeemed,total_cents` +
+    `&user_id=eq.${encodeURIComponent(userId)}` +
+    `&stripe_payment_intent_id=eq.${encodeURIComponent(paymentIntentId)}` +
+    `&order=created_at.desc` +
+    `&limit=1`;
+
+  const res = await fetch(query, {
+    headers: {
+      Authorization: authHeader,
+      apikey: supabaseAnonKey,
+    },
+  });
+
+  if (!res.ok) return null;
+
+  const rows = await res.json();
+  if (!Array.isArray(rows) || rows.length == 0) return null;
+
+  return rows[0] as ExistingOrderRow;
 }
 
 serve(async (req) => {
@@ -172,6 +237,7 @@ serve(async (req) => {
 
     const body = await req.json();
     const paymentIntentId = String(body?.payment_intent_id ?? "").trim();
+    const requestIdempotencyKey = String(body?.idempotency_key ?? "").trim();
     const address = body?.address;
     const addressId = body?.address_id ?? null;
     const deliveryType = String(body?.delivery_type ?? "").trim();
@@ -188,6 +254,25 @@ serve(async (req) => {
 
     if (!paymentIntentId) {
       throw new Error("Payment intent id is required");
+    }
+
+    const existingOrder = await findExistingOrderByPaymentIntent(
+      supabaseUrl,
+      supabaseAnonKey,
+      authHeader,
+      String(user.id),
+      paymentIntentId,
+    );
+    if (existingOrder?.id) {
+      return new Response(
+        JSON.stringify(toOrderResult(existingOrder)),
+        {
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          },
+        },
+      );
     }
 
     if (!Array.isArray(cartItems) || cartItems.length === 0) {
@@ -248,6 +333,23 @@ serve(async (req) => {
       throw new Error("Payment intent promo code does not match checkout");
     }
 
+    const paymentIntentCheckoutRequestKey = String(
+      paymentIntent.metadata.checkout_request_key ?? "",
+    ).trim();
+    const effectiveIdempotencyKey =
+      requestIdempotencyKey ||
+      paymentIntentCheckoutRequestKey ||
+      `legacy_${paymentIntentId}`;
+    if (
+      requestIdempotencyKey &&
+      paymentIntentCheckoutRequestKey &&
+      paymentIntentCheckoutRequestKey !== requestIdempotencyKey
+    ) {
+      throw new Error(
+        "Payment intent idempotency key does not match checkout request",
+      );
+    }
+
     const summary = await fetchCheckoutSummary(
       supabaseUrl,
       supabaseAnonKey,
@@ -293,6 +395,7 @@ serve(async (req) => {
         p_stripe_payment_intent_id: paymentIntentId,
         p_use_rewards: useRewards,
         p_cart_items: cartItems,
+        p_idempotency_key: effectiveIdempotencyKey,
         p_promo_code: promoCode || null,
       },
     );

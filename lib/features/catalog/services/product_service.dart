@@ -219,11 +219,30 @@ class _RatingStatLite {
   });
 }
 
+class WmHomeRailsBundle {
+  final List<WmProductDto> weeklyEssentials;
+  final List<WmProductDto> weeklyDeals;
+  final List<WmProductDto> popularThisWeek;
+  final List<WmProductDto> frozenFavourites;
+  final List<WmProductDto> newInStore;
+
+  const WmHomeRailsBundle({
+    required this.weeklyEssentials,
+    required this.weeklyDeals,
+    required this.popularThisWeek,
+    required this.frozenFavourites,
+    required this.newInStore,
+  });
+}
+
 class ProductService {
   ProductService({SupabaseClient? supabase})
       : _sb = supabase ?? Supabase.instance.client;
 
   final SupabaseClient _sb;
+  static List<WmProductDto>? _homeCandidatesCache;
+  static DateTime? _homeCandidatesCachedAt;
+  static const Duration _homeCandidatesTtl = Duration(seconds: 45);
 
   static const String productSelect =
       'id,name,slug,description,category_id,brand_id,barcode,is_frozen,images,is_active,created_at,'
@@ -238,6 +257,33 @@ class ProductService {
       'product_variants(sku,price_cents,sale_price_cents,stock_qty)';
 
   static const String _rpcSearchIds = 'search_products';
+  static const Map<String, List<String>> _searchSynonyms = {
+    'mathi': <String>['sardine'],
+    'chala': <String>['sardine'],
+    'kappa': <String>['tapioca'],
+    'aval': <String>['rice flakes', 'poha'],
+    'atta': <String>['wheat flour'],
+    'maida': <String>['plain flour'],
+    'sooji': <String>['semolina', 'rava'],
+    'rava': <String>['semolina', 'sooji'],
+    'suji': <String>['semolina', 'rava'],
+    'thenga': <String>['coconut'],
+    'vellam': <String>['jaggery'],
+    'sharkara': <String>['jaggery'],
+    'inji': <String>['ginger'],
+    'vellulli': <String>['garlic'],
+    'pappadam': <String>['papad', 'papadum'],
+    'papad': <String>['pappadam', 'papadum'],
+    'murukku': <String>['chakli'],
+    'mixture': <String>['mix'],
+    'chai': <String>['tea'],
+    'chaaya': <String>['tea'],
+    'mulakupodi': <String>['mulaku podi', 'chilli powder', 'chili powder'],
+    'mulaku podi': <String>['mulakupodi', 'chilli powder', 'chili powder'],
+    'chilli powder': <String>['mulakupodi', 'mulaku podi', 'chili powder'],
+    'chili powder': <String>['mulakupodi', 'mulaku podi', 'chilli powder'],
+    'frozen': <String>['freeze', 'frozen food'],
+  };
 
   Future<List<WmProductDto>> fetchTodaysPicks({
     int limit = 24,
@@ -354,7 +400,17 @@ class ProductService {
 
   Future<List<WmProductDto>> _fetchHomeCandidates({
     int limit = 120,
+    bool useCache = true,
   }) async {
+    final now = DateTime.now();
+    final cacheIsFresh = useCache &&
+        _homeCandidatesCache != null &&
+        _homeCandidatesCachedAt != null &&
+        now.difference(_homeCandidatesCachedAt!) < _homeCandidatesTtl;
+    if (cacheIsFresh) {
+      return _homeCandidatesCache!.take(limit).toList(growable: false);
+    }
+
     final data = await _sb
         .from('products')
         .select(productLiteSelect)
@@ -364,7 +420,15 @@ class ProductService {
         .range(0, limit - 1);
 
     final mapped = _mapProductsList(data).where((p) => p.inStock).toList();
-    return _enrichProducts(mapped);
+    final enriched = await _enrichProducts(mapped);
+    _homeCandidatesCache = enriched;
+    _homeCandidatesCachedAt = now;
+    return enriched.take(limit).toList(growable: false);
+  }
+
+  static void invalidateHomeCandidatesCache() {
+    _homeCandidatesCache = null;
+    _homeCandidatesCachedAt = null;
   }
 
   Future<List<WmProductDto>> fetchTrendingNow({
@@ -661,6 +725,190 @@ class ProductService {
       });
 
     return ranked.take(limit).toList();
+  }
+
+  Future<WmHomeRailsBundle> fetchHomeRailsBundle({
+    int limit = 12,
+    int candidateLimit = 120,
+    bool useCache = true,
+  }) async {
+    final items = await _fetchHomeCandidates(
+      limit: candidateLimit,
+      useCache: useCache,
+    );
+    final now = DateTime.now();
+
+    final weeklyEssentials = [...items]..sort((a, b) {
+        double score(WmProductDto p) {
+          double s = 0;
+
+          final avg = p.avgRating ?? 0;
+          final count = p.ratingCount ?? 0;
+          final totalStock = p.variants.fold<int>(0, (sum, v) => sum + v.stockQty);
+
+          s += avg * 12;
+          s += math.min(count.toDouble(), 25) * 2.2;
+
+          if (!_hasMeaningfulDiscount(p)) {
+            s += 4;
+          }
+
+          if (!p.isFrozen) {
+            s += 3;
+          }
+
+          if (totalStock >= 20) {
+            s += 10;
+          } else if (totalStock >= 10) {
+            s += 6;
+          } else if (totalStock >= 5) {
+            s += 2;
+          }
+
+          final price = p.displayPriceCents;
+          if (price > 0 && price <= 499) {
+            s += 5;
+          } else if (price <= 899) {
+            s += 3;
+          }
+
+          s += _stableJitter(p.id);
+          return s;
+        }
+
+        return score(b).compareTo(score(a));
+      });
+
+    final popularThisWeek = [...items]..sort((a, b) {
+        double score(WmProductDto p) {
+          double s = 0;
+
+          final avg = p.avgRating ?? 0;
+          final count = p.ratingCount ?? 0;
+          final totalStock = p.variants.fold<int>(0, (sum, v) => sum + v.stockQty);
+
+          s += avg * 16;
+          s += math.min(count.toDouble(), 40) * 2.4;
+
+          if (_hasMeaningfulDiscount(p)) {
+            s += 6;
+          }
+
+          if (totalStock >= 15) {
+            s += 5;
+          } else if (totalStock >= 8) {
+            s += 3;
+          }
+
+          final price = p.displayPriceCents;
+          if (price > 0 && price <= 699) {
+            s += 3;
+          }
+
+          s += _stableJitter(p.id);
+          return s;
+        }
+
+        return score(b).compareTo(score(a));
+      });
+
+    final frozenCandidates = items.where((p) => p.isFrozen).toList();
+    final frozenFavourites = [...frozenCandidates]..sort((a, b) {
+        double score(WmProductDto p) {
+          double s = 0;
+
+          final avg = p.avgRating ?? 0;
+          final count = p.ratingCount ?? 0;
+          final totalStock = p.variants.fold<int>(0, (sum, v) => sum + v.stockQty);
+
+          s += avg * 14;
+          s += math.min(count.toDouble(), 30) * 2.0;
+
+          if (_hasMeaningfulDiscount(p)) {
+            s += 10;
+          }
+
+          if (totalStock >= 12) {
+            s += 6;
+          } else if (totalStock >= 5) {
+            s += 3;
+          }
+
+          s += _stableJitter(p.id);
+          return s;
+        }
+
+        return score(b).compareTo(score(a));
+      });
+
+    final newInStore = [...items]..sort((a, b) {
+        double score(WmProductDto p) {
+          double s = 0;
+          final createdAt = p.createdAt;
+          final avg = p.avgRating ?? 0;
+          final count = p.ratingCount ?? 0;
+
+          if (createdAt != null) {
+            final ageDays = now.difference(createdAt).inDays;
+            if (ageDays <= 3) {
+              s += 28;
+            } else if (ageDays <= 7) {
+              s += 20;
+            } else if (ageDays <= 14) {
+              s += 10;
+            } else if (ageDays <= 30) {
+              s += 4;
+            }
+          }
+
+          s += avg * 6;
+          s += math.min(count.toDouble(), 8) * 1.2;
+
+          if (_hasMeaningfulDiscount(p)) {
+            s += 6;
+          }
+
+          s += _stableJitter(p.id);
+          return s;
+        }
+
+        return score(b).compareTo(score(a));
+      });
+
+    final weeklyDealsCandidates = items.where((p) {
+      if (!p.isWeeklyDeal) return false;
+      if (p.dealPriceCents == null || p.dealPriceCents! <= 0) return false;
+
+      final startsOk = p.dealStartsAt == null || !now.isBefore(p.dealStartsAt!);
+      final endsOk = p.dealEndsAt == null || !now.isAfter(p.dealEndsAt!);
+      return startsOk && endsOk;
+    }).toList();
+
+    final weeklyDeals = [...weeklyDealsCandidates]..sort((a, b) {
+        double score(WmProductDto p) {
+          double s = 0;
+
+          if (p.originalPriceCents > 0 && p.displayPriceCents < p.originalPriceCents) {
+            final discountPct =
+                ((p.originalPriceCents - p.displayPriceCents) / p.originalPriceCents) * 100;
+            s += discountPct;
+          }
+
+          s += (p.avgRating ?? 0) * 4;
+          s += ((p.ratingCount ?? 0).clamp(0, 20)) * 1.0;
+          return s;
+        }
+
+        return score(b).compareTo(score(a));
+      });
+
+    return WmHomeRailsBundle(
+      weeklyEssentials: weeklyEssentials.take(limit).toList(growable: false),
+      weeklyDeals: weeklyDeals.take(limit).toList(growable: false),
+      popularThisWeek: popularThisWeek.take(limit).toList(growable: false),
+      frozenFavourites: frozenFavourites.take(limit).toList(growable: false),
+      newInStore: newInStore.take(limit).toList(growable: false),
+    );
   }
 
   Future<List<WmProductDto>> fetchBasketCompletionSuggestions({
@@ -1238,19 +1486,36 @@ class ProductService {
     int limit = 20,
     int offset = 0,
   }) async {
-    final q = query.trim();
+    final q = _normalizeSearchText(query);
     if (q.isEmpty) return const <WmProductDto>[];
 
-    final raw = await _sb.rpc(_rpcSearchIds, params: {
-      'q': q,
-      'lim': limit,
-      'off': offset,
-    });
+    final targetFetch = math.max(limit * 3, limit + offset + 8);
+    final searchVariants = _buildSearchVariants(q);
+    final rankedIds = <String, double>{};
 
-    final ids = (raw as List<dynamic>)
-        .map((r) => (r as Map<String, dynamic>)['id'].toString())
-        .where((s) => s.isNotEmpty)
-        .toList();
+    for (final variant in searchVariants) {
+      final raw = await _sb.rpc(_rpcSearchIds, params: {
+        'q': variant,
+        'lim': targetFetch,
+        'off': 0,
+      });
+
+      final rows = raw as List<dynamic>;
+      for (var index = 0; index < rows.length; index++) {
+        final row = rows[index] as Map<String, dynamic>;
+        final id = (row['id'] ?? '').toString();
+        if (id.isEmpty) continue;
+        final variantBoost = variant == q ? 40.0 : 0.0;
+        final positionScore = math.max(0, targetFetch - index).toDouble();
+        final nextScore = variantBoost + positionScore;
+        final current = rankedIds[id] ?? double.negativeInfinity;
+        if (nextScore > current) {
+          rankedIds[id] = nextScore;
+        }
+      }
+    }
+
+    final ids = rankedIds.keys.toList();
 
     if (ids.isEmpty) return const <WmProductDto>[];
 
@@ -1266,7 +1531,12 @@ class ProductService {
       byId[p.id] = p;
     }
 
-    return ids.map((id) => byId[id]).whereType<WmProductDto>().toList();
+    final products = ids.map((id) => byId[id]).whereType<WmProductDto>().toList();
+    final rescored = _rankSearchResults(products, q, searchVariants);
+    final safeOffset = offset.clamp(0, rescored.length);
+    final end = (safeOffset + limit).clamp(0, rescored.length);
+    if (safeOffset >= end) return const <WmProductDto>[];
+    return rescored.sublist(safeOffset, end);
   }
 
   Future<List<ProductModel>> fetchProductModelsByQuery(
@@ -1559,6 +1829,184 @@ class ProductService {
         stockQty: stockQty,
       );
     }).toList();
+  }
+
+  List<String> _buildSearchVariants(String query) {
+    final normalized = _normalizeSearchText(query);
+    if (normalized.isEmpty) return const <String>[];
+
+    final variants = <String>{normalized};
+    final words = normalized.split(' ').where((e) => e.isNotEmpty).toList();
+
+    for (final word in words) {
+      final mapped = _searchSynonyms[word];
+      if (mapped != null) {
+        variants.addAll(mapped.map(_normalizeSearchText).where((e) => e.isNotEmpty));
+      }
+    }
+
+    final phraseSynonyms = _searchSynonyms[normalized];
+    if (phraseSynonyms != null) {
+      variants.addAll(
+        phraseSynonyms.map(_normalizeSearchText).where((e) => e.isNotEmpty),
+      );
+    }
+
+    return variants.take(6).toList();
+  }
+
+  List<WmProductDto> _rankSearchResults(
+    List<WmProductDto> items,
+    String query,
+    List<String> variants,
+  ) {
+    final normalizedQuery = _normalizeSearchText(query);
+    final normalizedVariants = variants
+        .map(_normalizeSearchText)
+        .where((token) => token.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+
+    final scored = items.map((item) {
+      final score = _bestSearchScore(item, normalizedQuery, normalizedVariants);
+      return (item: item, score: score);
+    }).toList();
+
+    scored.sort((a, b) {
+      final scoreCompare = b.score.compareTo(a.score);
+      if (scoreCompare != 0) return scoreCompare;
+
+      final ratingCompare =
+          (b.item.ratingCount ?? 0).compareTo(a.item.ratingCount ?? 0);
+      if (ratingCompare != 0) return ratingCompare;
+
+      final dateCompare = (b.item.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0))
+          .compareTo(a.item.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0));
+      if (dateCompare != 0) return dateCompare;
+
+      return a.item.name.toLowerCase().compareTo(b.item.name.toLowerCase());
+    });
+
+    return scored.map((entry) => entry.item).toList(growable: false);
+  }
+
+  double _bestSearchScore(
+    WmProductDto item,
+    String normalizedQuery,
+    List<String> normalizedVariants,
+  ) {
+    var bestScore = double.negativeInfinity;
+
+    for (final variant in normalizedVariants) {
+      final tokens = variant
+          .split(' ')
+          .where((token) => token.isNotEmpty)
+          .toList(growable: false);
+      final isPrimary = variant == normalizedQuery;
+      final score = _searchScore(
+        item,
+        variant,
+        tokens,
+        exactQuery: normalizedQuery,
+        isPrimaryVariant: isPrimary,
+      );
+      if (score > bestScore) {
+        bestScore = score;
+      }
+    }
+
+    return bestScore.isFinite ? bestScore : 0;
+  }
+
+  double _searchScore(
+    WmProductDto item,
+    String normalizedQuery,
+    List<String> queryTokens,
+    {
+    required String exactQuery,
+    required bool isPrimaryVariant,
+  }
+  ) {
+    final name = _normalizeSearchText(item.name);
+    final brand = _normalizeSearchText(item.brandName ?? '');
+    final barcode = _normalizeSearchText(item.barcode ?? '');
+    final slug = _normalizeSearchText(item.slug);
+    final description = _normalizeSearchText(item.description ?? '');
+
+    double score = 0;
+
+    if (name == normalizedQuery) score += 1000;
+    if (brand == normalizedQuery) score += 850;
+    if (barcode == normalizedQuery) score += 1200;
+    if (slug == normalizedQuery) score += 900;
+
+    if (name.startsWith(normalizedQuery)) score += 700;
+    if (brand.startsWith(normalizedQuery)) score += 500;
+    if (slug.startsWith(normalizedQuery)) score += 480;
+    if (barcode.startsWith(normalizedQuery)) score += 650;
+
+    if (name.contains(normalizedQuery)) score += 340;
+    if (brand.contains(normalizedQuery)) score += 220;
+    if (slug.contains(normalizedQuery)) score += 180;
+    if (description.contains(normalizedQuery)) score += 120;
+    var matchedNameTokens = 0;
+    for (final token in queryTokens) {
+      if (token.isEmpty) continue;
+      if (name.contains(token)) {
+        score += 110;
+        matchedNameTokens++;
+      }
+      if (brand.contains(token)) score += 60;
+      if (slug.contains(token)) score += 45;
+      if (description.contains(token)) score += 28;
+      if (barcode.startsWith(token)) score += 140;
+    }
+
+    if (queryTokens.isNotEmpty && matchedNameTokens == queryTokens.length) {
+      score += 240;
+    }
+
+    final hasStrongLexicalMatch = name.contains(normalizedQuery) ||
+        brand.contains(normalizedQuery) ||
+        slug.contains(normalizedQuery) ||
+        barcode.startsWith(normalizedQuery);
+
+    if (!isPrimaryVariant && hasStrongLexicalMatch) {
+      score += 180;
+    }
+
+    if (isPrimaryVariant && !hasStrongLexicalMatch && exactQuery != normalizedQuery) {
+      score -= 160;
+    }
+
+    if (item.inStock) {
+      score += 70;
+    } else {
+      score -= 220;
+    }
+
+    if (item.isWeeklyDeal) score += 24;
+    if (item.avgRating != null) score += (item.avgRating! * 8);
+    score += math.min((item.ratingCount ?? 0).toDouble(), 30) * 1.6;
+
+    if (item.createdAt != null) {
+      final ageDays = DateTime.now().difference(item.createdAt!).inDays;
+      if (ageDays <= 7) {
+        score += 18;
+      } else if (ageDays <= 30) {
+        score += 8;
+      }
+    }
+
+    return score;
+  }
+
+  String _normalizeSearchText(String value) {
+    return value
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ');
   }
 
   Future<List<ProductModel>> fetchProductModelsBySubcategorySlug(

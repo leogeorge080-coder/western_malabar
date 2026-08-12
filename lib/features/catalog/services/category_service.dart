@@ -9,6 +9,9 @@ import 'package:western_malabar/features/catalog/models/category_model.dart';
 /// - Includes small in-memory cache for rotating search hints
 class CategoryService {
   static SupabaseClient get _sb => Supabase.instance.client;
+  static List<CategoryModel>? _homeCategoryCache;
+  static DateTime? _homeCategoryCacheAt;
+  static const Duration _homeCategoryTtl = Duration(seconds: 60);
 
   /// Top categories for the quick horizontal strip on Home.
   static Future<List<CategoryModel>> fetchTop({int limit = 14}) async {
@@ -63,6 +66,14 @@ class CategoryService {
   /// Only includes categories that currently have sellable items.
   static Future<List<CategoryModel>> fetchHomeCategories(
       {int limit = 14}) async {
+    final now = DateTime.now();
+    final cacheIsFresh = _homeCategoryCache != null &&
+        _homeCategoryCacheAt != null &&
+        now.difference(_homeCategoryCacheAt!) < _homeCategoryTtl;
+    if (cacheIsFresh) {
+      return _homeCategoryCache!.take(limit).toList(growable: false);
+    }
+
     try {
       final res = await _sb
           .from('v_products_unified')
@@ -100,6 +111,8 @@ class CategoryService {
         if (out.length >= limit) break;
       }
 
+      _homeCategoryCache = out;
+      _homeCategoryCacheAt = now;
       return out;
     } catch (e) {
       debugPrint('❌ Error fetching home categories: $e');

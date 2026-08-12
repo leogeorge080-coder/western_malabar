@@ -9,13 +9,6 @@ import 'package:western_malabar/features/catalog/services/product_service.dart';
 import 'package:western_malabar/shared/utils/debounce.dart';
 
 const _recentSearchesKey = 'wm_recent_searches_v1';
-const _synonymMap = <String, String>{
-  'mathi': 'sardine',
-  'chala': 'sardine',
-  'kappa': 'tapioca',
-  'aval': 'rice flakes',
-};
-
 class SearchSessionState {
   final bool isHydrated;
 
@@ -177,12 +170,15 @@ class SearchController extends StateNotifier<SearchSessionState> {
   bool _hydrating = false;
 
   String _normalizeQuery(String q) {
-    return q.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    return q
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ');
   }
 
   String _searchKey(String q) {
-    final normalized = _normalizeQuery(q);
-    return _synonymMap[normalized] ?? normalized;
+    return _normalizeQuery(q);
   }
 
   void _rememberSuggestionCache(
@@ -343,10 +339,11 @@ class SearchController extends StateNotifier<SearchSessionState> {
     bool fetchResultsToo = false,
     bool showOverlay = true,
   }) {
-    final q = raw.trim();
-    final searchKey = _searchKey(q);
+    final typed = raw;
+    final trimmed = typed.trim();
+    final searchKey = _searchKey(typed);
 
-    if (q.isEmpty) {
+    if (trimmed.isEmpty) {
       _debouncer.cancel();
 
       // Critical fix:
@@ -376,10 +373,10 @@ class SearchController extends StateNotifier<SearchSessionState> {
     final cachedSuggestionCategories = _suggestionCategoryCache[searchKey];
 
     state = state.copyWith(
-      query: q,
+      query: typed,
       isOverlayVisible: showOverlay,
       shouldRequestFocus: showOverlay,
-      isSuggesting: q.length >= 1 && cachedSuggestionProducts == null,
+      isSuggesting: trimmed.length >= 1 && cachedSuggestionProducts == null,
       clearErrorMessage: true,
       selectedCategorySlug: '',
       suggestionProducts: cachedSuggestionProducts ?? state.suggestionProducts,
@@ -403,7 +400,7 @@ class SearchController extends StateNotifier<SearchSessionState> {
         _rememberSuggestionCache(searchKey, products, categories);
 
         state = state.copyWith(
-          query: q,
+          query: typed,
           isSuggesting: false,
           suggestionProducts: products,
           suggestionCategories: categories,
@@ -412,7 +409,7 @@ class SearchController extends StateNotifier<SearchSessionState> {
         if (suggestionReq != _suggestionRequestId) return;
 
         state = state.copyWith(
-          query: q,
+          query: typed,
           isSuggesting: false,
           suggestionProducts: const [],
           suggestionCategories: const [],
@@ -420,11 +417,11 @@ class SearchController extends StateNotifier<SearchSessionState> {
       }
     });
 
-    if (fetchResultsToo && q.length >= 3) {
+    if (fetchResultsToo && trimmed.length >= 3) {
       final cachedResults = _resultCache[searchKey];
       if (cachedResults != null && cachedResults.isNotEmpty) {
         state = state.copyWith(
-          committedQuery: q,
+          committedQuery: trimmed,
           resultItems: List<ProductModel>.from(cachedResults),
           isSearchingResults: false,
           selectedCategorySlug: '',
@@ -433,7 +430,7 @@ class SearchController extends StateNotifier<SearchSessionState> {
 
       unawaited(
         commitQuery(
-          q,
+          typed,
           closeOverlay: false,
           requestFocus: true,
         ),
@@ -446,7 +443,8 @@ class SearchController extends StateNotifier<SearchSessionState> {
     bool closeOverlay = true,
     bool requestFocus = false,
   }) async {
-    final q = raw.trim();
+    final typed = raw;
+    final q = typed.trim();
     final searchKey = _searchKey(q);
 
     if (q.isEmpty) {
@@ -473,7 +471,7 @@ class SearchController extends StateNotifier<SearchSessionState> {
     final cachedResults = _resultCache[searchKey];
 
     state = state.copyWith(
-      query: q,
+      query: typed,
       committedQuery: q,
       resultItems: cachedResults != null && cachedResults.isNotEmpty
           ? List<ProductModel>.from(cachedResults)
@@ -500,7 +498,7 @@ class SearchController extends StateNotifier<SearchSessionState> {
       await _saveRecentQuery(q);
 
       state = state.copyWith(
-        query: q,
+        query: typed,
         committedQuery: q,
         resultItems: results,
         isSearchingResults: false,

@@ -46,3 +46,15 @@ final orderItemsProvider = FutureProvider.autoDispose
   final service = ref.read(ordersServiceProvider);
   return service.fetchOrderItems(orderId);
 });
+
+final orderItemRatingsProvider = FutureProvider.autoDispose
+    .family<Map<String, int>, String>((ref, orderId) async {
+  final user = ref.watch(authUserProvider);
+
+  if (user == null || user.isAnonymous) {
+    return const <String, int>{};
+  }
+
+  final service = ref.read(ordersServiceProvider);
+  return service.fetchMyRatingsForOrder(orderId);
+});
